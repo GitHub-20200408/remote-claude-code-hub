@@ -8,10 +8,10 @@
     "dev:frontend": "npm --prefix frontend run dev",
     "dev:control-plane": "go -C control-plane run ./cmd/server",
     "dev:runtime-agent": "go -C runtime-agent run ./cmd/agent",
-    "build": "npm --prefix frontend run build && go -C control-plane build ./... && go -C runtime-agent build ./...",
-    "test": "npm --prefix frontend test && go -C control-plane test ./... && go -C runtime-agent test ./... && npm run test:protocol",
+    "build": "npm --prefix frontend run build && go -C control-plane build ./... && go -C runtime-agent build ./... && go -C poc/terminal build ./...",
+    "test": "npm --prefix frontend test && go -C control-plane test ./... && go -C runtime-agent test ./... && go -C poc/terminal test ./... && npm run test:protocol",
     "test:protocol": "node scripts/validate-protocol.mjs",
-    "lint": "npm --prefix frontend run lint && go -C control-plane vet ./... && go -C runtime-agent vet ./... && npm run test:protocol",
+    "lint": "npm --prefix frontend run lint && go -C control-plane vet ./... && go -C runtime-agent vet ./... && go -C poc/terminal vet ./... && npm run test:protocol",
     "clean": "node scripts/clean.mjs"
   },
   "devDependencies": {

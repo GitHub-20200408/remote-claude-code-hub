@@ -1,6 +1,6 @@
 # Remote Claude Code Hub
 
-Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository currently contains the **Phase 2 Host and Session lifecycle foundation**, not the complete V1 product.
+Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository contains the **Phase 2 Host and Session lifecycle foundation** and the **completed Phase 3 Terminal PoC and tmux selection**, not the complete V1 product.
 
 The authoritative product and implementation baseline is [`docs/REMOTE_CLAUDE_CODE_HUB_V1.md`](docs/REMOTE_CLAUDE_CODE_HUB_V1.md).
 
@@ -10,6 +10,7 @@ The authoritative product and implementation baseline is [`docs/REMOTE_CLAUDE_CO
 - **Control Plane:** Go modular monolith with persistent Host/Session records, health and management APIs, Agent command routing, and reconnect reconciliation.
 - **Runtime Agent:** Go module with WSS transport, independent SQLite storage, controlled Claude Code process startup, Session lifecycle, persistent command idempotency, and parallel Session management.
 - **Protocol:** fourteen language-neutral JSON Schema definitions with positive and negative fixtures.
+- **Terminal PoC:** independent direct-PTY and tmux Go packages sharing one interface and one Linux scenario suite. All scenarios and real Claude Code startup tests pass; ADR-013 selects tmux for Phase 4 integration.
 
 The browser connects only to the Control Plane. Runtime Agents actively connect over WSS. The two SQLite databases are independent, and Runtime Agents never access Control Plane storage.
 
@@ -20,6 +21,7 @@ remote-claude-code-hub/
 ├── frontend/          # Web/PWA application
 ├── control-plane/     # Control Plane Go module and SQLite migrations
 ├── runtime-agent/     # Runtime Agent Go module and local SQLite migrations
+├── poc/terminal/      # Isolated direct-PTY and tmux Phase 3 PoCs
 ├── protocol/          # JSON Schema and protocol fixtures
 ├── deploy/            # Deployment assets for later phases
 ├── scripts/           # Repository development scripts
@@ -40,6 +42,7 @@ npm install
 npm --prefix frontend install
 go -C control-plane mod download
 go -C runtime-agent mod download
+go -C poc/terminal mod download
 ```
 
 ## Development commands
@@ -106,10 +109,14 @@ The validator compiles all fourteen schemas and validates positive and negative 
 - [Architecture decisions](docs/architecture/architecture-decisions.md)
 - [Database design](docs/technical/database-design.md)
 - [Session lifecycle](docs/technical/session-lifecycle.md)
+- [Terminal PTY/tmux PoC](poc/terminal/README.md)
+- [Runtime Host setup](docs/technical/runtime-host-setup.md)
 - [Open questions](docs/architecture/open-questions.md)
 
 ## Current phase and next step
 
-Phase 2 provides persistent Host/Session records, Session create/list/get/stop, parallel process management, persistent idempotency, and Session reconciliation after Agent reconnect. Agent restart cannot yet reattach an existing PTY: affected active records become `unknown` until the Phase 3 terminal-persistence design is selected.
+Phase 2 provides persistent Host/Session records, Session create/list/get/stop, parallel process management, persistent idempotency, and Session reconciliation after Agent reconnect. Agent restart cannot yet reattach an existing terminal in the production Runtime Agent: affected active records become `unknown` until Phase 4 integrates the selected tmux backend.
 
-Phase 3 will implement direct-PTY and tmux PoCs, test disconnect/restart behavior, compare resource and operational costs, and record the final ADR. Web Terminal, Workspace management, and Chat remain later phases.
+Phase 3 is complete: isolated direct-PTY and tmux PoCs pass shared disconnect, actual Agent-process restart, resize, multi-Session, history, abnormal-exit, resource, and real Claude Code startup scenarios. ADR-013 selects tmux because it demonstrates restart reattachment and ANSI history recovery; the measured three-Session overhead is one server process and about 5.6 MiB RSS. Production Runtime Agent integration remains unchanged.
+
+The next phase is Phase 4 Web Terminal: xterm.js, Browser WebSocket, Control Plane Terminal Gateway, Agent Terminal streaming, Binary Frame, resize, reconnect, bounded output, and permissions. Workspace management and Chat remain later phases.

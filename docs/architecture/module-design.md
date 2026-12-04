@@ -33,6 +33,10 @@ Runtime Agent module path: `github.com/remote-claude-code-hub/runtime-agent`.
 
 The Session Manager depends on Process Manager and an Event Sink interface, not Gorilla WebSocket. The Connection Manager depends on a Session interface and serializes all socket writes. Commands execute independently of heartbeat reads; per-Session command serialization prevents duplicate process startup.
 
+## Terminal PoC
+
+The independent `poc/terminal` Go module defines `Backend` and `Session` interfaces. The `direct-pty` and `tmux` packages implement those interfaces and pass the same Linux scenarios. Neither package is imported by the production Runtime Agent or Session Manager. ADR-013 selects tmux; Phase 4 production integration must preserve this interface boundary.
+
 ## Protocol
 
 Fourteen JSON Schema Draft 2020-12 definitions cover Envelope, errors, registration, heartbeat, and Session lifecycle. The protocol remains independent of Go and TypeScript.

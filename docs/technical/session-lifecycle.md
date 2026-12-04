@@ -31,8 +31,8 @@ Process Wait records the real exit code. Unless the Session is intentionally sto
 
 After every accepted registration, Agent sends `session.list.result` containing all local Sessions. Control Plane updates matching Host-owned records. Active Control Plane records absent from the Agent report become `unknown`, not `stopped`.
 
-Agent restart also normalizes active local records to `unknown`. This is deliberately conservative: ordinary child processes may still exist, but the new Agent cannot safely claim control until the Phase 3 PTY/tmux mechanism provides reattachment.
+Agent restart also normalizes active local records to `unknown`. This is deliberately conservative: ordinary child processes may still exist, but the production Agent cannot safely claim control before Phase 4 integrates the tmux reattachment mechanism selected by ADR-013.
 
 ## Out of scope
 
-PTY creation, tmux, terminal input/output, output history, Workspace allow-list enforcement, and structured Chat events remain later phases.
+Direct-PTY and tmux PoCs and the ADR-013 selection are complete. Production tmux integration, terminal input/output transport, bounded output handling, Workspace allow-list enforcement, and structured Chat events remain later phases.
