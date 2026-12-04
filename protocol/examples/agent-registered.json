@@ -1,0 +1,12 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_020",
+  "request_id": "req_010",
+  "type": "agent.registered",
+  "timestamp": "2026-12-04T10:00:01Z",
+  "payload": {
+    "agent_id": "agent_001",
+    "accepted": true,
+    "heartbeat_interval_seconds": 15
+  }
+}

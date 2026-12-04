@@ -3,5 +3,8 @@ server:
   read_header_timeout_seconds: 5
   shutdown_timeout_seconds: 10
 
+agent_auth:
+  token_file: "./data/control-plane-agent-token"
+
 log:
   level: "info"

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent/registered.schema.json",
+  "title": "Agent Registered",
+  "allOf": [
+    {
+      "$ref": "../common/envelope.schema.json"
+    }
+  ],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": {
+      "const": "agent.registered"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent_id", "accepted", "heartbeat_interval_seconds"],
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "accepted": {
+          "const": true
+        },
+        "heartbeat_interval_seconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

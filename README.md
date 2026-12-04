@@ -1,17 +1,17 @@
 # Remote Claude Code Hub
 
-Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository currently contains the **Phase 0 project foundation**, not the complete V1 product.
+Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository currently contains the **Phase 1 communication foundation**, not the complete V1 product.
 
 The authoritative product and implementation baseline is [`docs/REMOTE_CLAUDE_CODE_HUB_V1.md`](docs/REMOTE_CLAUDE_CODE_HUB_V1.md).
 
 ## Architecture
 
 - **Frontend:** React, TypeScript, Vite, PWA, and xterm.js dependency.
-- **Control Plane:** independent Go module, HTTP server, YAML configuration, structured logger, and health routes.
-- **Runtime Agent:** independent Go module, YAML configuration, structured logger, lifecycle management, and a transport interface. WSS communication starts in Phase 1.
+- **Control Plane:** independent Go module, health and Host-status APIs, Bearer-authenticated Agent WebSocket endpoint, registration, heartbeat, and in-memory online state.
+- **Runtime Agent:** independent Go module with WSS connection, registration, heartbeat acknowledgements, read timeouts, and exponential-backoff reconnect with jitter.
 - **Protocol:** language-neutral JSON Schema definitions and validation fixtures.
 
-The browser will connect only to the Control Plane. Runtime Agents will actively connect to the Control Plane over WSS; neither direct browser-to-Agent access nor Agent database access is permitted.
+The browser connects only to the Control Plane. Runtime Agents actively connect to the Control Plane over WSS; direct browser-to-Agent access and Agent access to Control Plane storage are not permitted.
 
 ## Repository layout
 
@@ -59,9 +59,12 @@ The frontend uses Vite's default port (`5173`). The Control Plane listens on `:8
 ```text
 GET /health
 GET /api/v1/health
+GET /api/v1/hosts
+GET /api/v1/hosts/{host_id}
+GET /ws/agent             # Agent WebSocket upgrade, Bearer authentication required
 ```
 
-The Runtime Agent starts with local development defaults and waits for a shutdown signal. It does not open a WSS connection in Phase 0.
+Without local YAML configuration, the Runtime Agent remains idle and the Control Plane health endpoints remain available, but Agent authentication is disabled. Configure both services to enable the Phase 1 connection flow.
 
 ## Configuration
 
@@ -71,14 +74,16 @@ Example files are provided at:
 - `control-plane/configs/config.example.yaml`
 - `runtime-agent/configs/config.example.yaml`
 
-The Go services use defaults when `-config` is omitted. To supply a local YAML file:
+The Go services use defaults when `-config` is omitted. To supply local YAML files:
 
 ```sh
 go -C control-plane run ./cmd/server -config configs/config.yaml
 go -C runtime-agent run ./cmd/agent -config configs/config.yaml
 ```
 
-Local configuration and environment files are ignored by Git. Never commit credentials or Agent tokens.
+Phase 1 uses a bootstrap Bearer token loaded from `agent_auth.token_file` on the Control Plane and `security.token_file` on the Runtime Agent. The files must contain the same token. The token is sent only in the WebSocket HTTP `Authorization` header, never in the JSON payload. Production Agent URLs must use `wss://`; TLS termination can be provided by the deployment proxy.
+
+Local configuration, token files under `data/`, and environment files are ignored by Git. Never commit credentials or Agent tokens.
 
 ## Protocol validation
 
@@ -86,7 +91,7 @@ Local configuration and environment files are ignored by Git. Never commit crede
 npm run test:protocol
 ```
 
-The validator compiles all Phase 0 schemas, accepts every valid example, and rejects negative fixtures. JSON Schema remains the protocol source of truth.
+The validator compiles all six Phase 1 schemas, accepts every valid example, and rejects negative fixtures. JSON Schema remains the protocol source of truth. See [Agent Protocol](docs/technical/agent-protocol.md) for the connection sequence and timeout rules.
 
 ## Documentation
 
@@ -94,7 +99,10 @@ The validator compiles all Phase 0 schemas, accepts every valid example, and rej
 - [Module design](docs/architecture/module-design.md)
 - [Architecture decisions](docs/architecture/architecture-decisions.md)
 - [Open questions](docs/architecture/open-questions.md)
+- [Agent protocol](docs/technical/agent-protocol.md)
 
 ## Current phase and next step
 
-Phase 0 is limited to a runnable, testable Monorepo foundation. Phase 1 will define the remaining registration/heartbeat responses and implement authenticated Agent WSS connection, registration, heartbeat, reconnect, and connection-state management. No Host, Session, Workspace, PTY, or Chat business workflow is implemented yet.
+Phase 1 provides authenticated Agent connection, registration, heartbeat, reconnect, and Host online/offline status. Host state is currently in memory; persistence and business lifecycle management are intentionally deferred.
+
+Phase 2 will add Host and Session models, SQLite persistence, Session create/stop commands, process and Session managers, idempotency, and post-reconnect Session reconciliation. Workspace, PTY, Terminal, and Chat workflows remain outside the current implementation.

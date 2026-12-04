@@ -14,6 +14,7 @@ import (
 type Config struct {
 	Agent        AgentConfig        `yaml:"agent"`
 	ControlPlane ControlPlaneConfig `yaml:"control_plane"`
+	Security     SecurityConfig     `yaml:"security"`
 	Runtime      RuntimeConfig      `yaml:"runtime"`
 	Workspace    WorkspaceConfig    `yaml:"workspace"`
 	Session      SessionConfig      `yaml:"session"`
@@ -27,6 +28,10 @@ type AgentConfig struct {
 
 type ControlPlaneConfig struct {
 	URL string `yaml:"url"`
+}
+
+type SecurityConfig struct {
+	TokenFile string `yaml:"token_file"`
 }
 
 type RuntimeConfig struct {
@@ -91,6 +96,9 @@ func (c Config) Validate() error {
 		parsed, err := url.Parse(c.ControlPlane.URL)
 		if err != nil || parsed.Scheme != "wss" || parsed.Host == "" {
 			return fmt.Errorf("control_plane.url must be an absolute wss URL")
+		}
+		if c.Security.TokenFile == "" {
+			return fmt.Errorf("security.token_file is required when control_plane.url is configured")
 		}
 	}
 	if c.Runtime.DataDir == "" || c.Runtime.LogDir == "" {

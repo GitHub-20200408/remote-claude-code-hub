@@ -1,6 +1,6 @@
 # Open Questions
 
-These questions remain intentionally unresolved after Phase 0. They must be answered in their planned phases rather than by premature implementation.
+These questions remain intentionally unresolved after Phase 1. They must be answered in their planned phases rather than by premature implementation.
 
 | Question | Planned phase | Required evidence or output |
 | --- | --- | --- |
@@ -9,6 +9,6 @@ These questions remain intentionally unresolved after Phase 0. They must be answ
 | What exact local persistence format supports Agent restart idempotency? | Phase 2 | Agent-local SQLite design, command-record lifecycle, recovery tests, ADR-015. |
 | What are the Binary Frame magic bytes, byte order, size limit, sequence rules, and extension policy? | Phase 4 | `protocol/terminal/binary-frame.md`, compatibility rules, malformed-frame and backpressure tests. |
 | What concurrency and latency targets are realistic? | Phase 7 hardening | Measurements from integration/load tests; no unsupported performance promises. |
-| What registration credentials and rotation flow are operationally simplest and safe? | Phase 1 and Phase 7 | Authentication design, token hashing/revocation behavior, security tests. |
+| How should bootstrap tokens evolve into per-Agent rotation and revocation? | Phase 7 | Persistent credential design, token hashing/revocation behavior, rotation flow, and security tests. |
 
-No unresolved question blocks the Phase 0 build or health-check foundation.
+Phase 1 uses a file-injected bootstrap Bearer token and keeps Host state in memory. These limitations do not block the communication foundation but must not be mistaken for final credential management or persistent Host storage.

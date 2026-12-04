@@ -18,7 +18,7 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	data := []byte("agent:\n  id: agent-test\n  name: test-host\ncontrol_plane:\n  url: wss://hub.example.com/ws/agent\n")
+	data := []byte("agent:\n  id: agent-test\n  name: test-host\ncontrol_plane:\n  url: wss://hub.example.com/ws/agent\nsecurity:\n  token_file: /tmp/agent-token\n")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}

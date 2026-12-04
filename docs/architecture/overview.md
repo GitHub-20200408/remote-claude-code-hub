@@ -2,9 +2,9 @@
 
 ## Status
 
-Phase 0 establishes the repository and executable process boundaries. This document describes both the V1 target topology and the smaller set of components currently running.
+Phase 1 establishes authenticated communication between the independent Control Plane and Runtime Agent processes. Session, Workspace, Terminal, and persistence workflows remain outside the current implementation.
 
-## Target topology
+## Current topology
 
 ```text
 Browser / PWA
@@ -14,37 +14,42 @@ Browser / PWA
       v
 Control Plane (Go modular monolith)
       ^
-      | WSS long connection, initiated by Agent
+      | Authenticated WSS long connection, initiated by Agent
+      | register / registered / heartbeat / heartbeat.ack / error
       |
 Runtime Agent (Go, one per Linux host)
       |
       v
-Claude Code CLI on Linux PTY
+Claude Code CLI on Linux PTY (Phase 2+)
 ```
 
-The browser never connects directly to a Runtime Agent. The Control Plane owns user-facing APIs and business state; Runtime Agents own host-local processes and terminal state. SQLite databases on the two sides remain independent.
+The browser never connects directly to a Runtime Agent. The Control Plane owns user-facing APIs and business state; Runtime Agents own host-local processes and terminal state. SQLite databases on the two sides remain independent and are not yet introduced.
 
-## Phase 0 components
+## Implemented components
 
 | Component | Current implementation | Explicitly deferred |
 | --- | --- | --- |
 | Frontend | React/TypeScript/Vite build, minimal page, PWA registration, xterm.js dependency | Host, Session, Workspace, Terminal, and Chat workflows |
-| Control Plane | Independent Go module, YAML config, structured logging, graceful HTTP server, two health endpoints | Authentication, database, business APIs, WebSocket handlers |
-| Runtime Agent | Independent Go module, YAML config, structured logging, cancellable lifecycle, connection interface | WSS transport, registration, heartbeat, reconnect, process management |
-| Protocol | Envelope, error, Agent register, Agent heartbeat schemas; valid and invalid fixtures | Acknowledgements, commands, Session/Terminal/Workspace messages |
+| Control Plane | Health APIs, read-only Host APIs, Bearer authentication, Agent WebSocket service, registration, heartbeat, online/offline state | User authentication, SQLite, Host CRUD, Session business APIs |
+| Runtime Agent | YAML config, structured logging, lifecycle, WSS transport, registration, heartbeat ACK, timeout and reconnect handling | Process, Session, PTY, Workspace, and local storage |
+| Protocol | Envelope, error, register/registered, heartbeat/ACK schemas and fixtures | Commands, Session/Terminal/Workspace messages |
 
 ## Communication boundaries
 
 1. Control Plane and Runtime Agent are separate Go modules and do not import each other's internal packages.
 2. Protocol schemas are language-neutral and authoritative. Go structures are not cross-module protocol definitions.
-3. Runtime Agent lifecycle depends on a `connection.Manager` interface rather than a concrete transport.
-4. Phase 0 does not open an Agent connection; the target WSS link shown above is not yet active.
-5. Session and Workspace business models, PTY implementations, and storage are not introduced prematurely.
+3. Runtime Agent lifecycle depends on a `connection.Manager` interface rather than the concrete WSS implementation.
+4. Control Plane Agent business logic is separate from its WebSocket transport wrapper.
+5. Agent authentication occurs before WebSocket upgrade. A Host record is created only after a valid registration message.
+6. Each registration receives a connection generation. A stale connection cannot change the online state of a newer connection for the same Agent.
+7. Host state is currently in memory. Session state and SQLite reconciliation are Phase 2 concerns.
 
-## Startup and shutdown
+## Connection lifecycle
 
-The Control Plane loads optional YAML configuration, creates a structured logger, starts an HTTP server, and handles SIGINT/SIGTERM with a bounded graceful shutdown.
+The Runtime Agent loads its Control Plane WSS URL and token file, connects with a Bearer authorization header, and sends `agent.register`. The Control Plane validates the message and returns `agent.registered` with the heartbeat interval.
 
-The Runtime Agent loads optional YAML configuration, creates a structured logger, and runs a cancellable lifecycle. With no Phase 1 transport configured, it waits for cancellation and then closes cleanly.
+Heartbeat messages refresh `last_seen_at` and produce `agent.heartbeat.ack`. A 45-second server read timeout represents three missed 15-second heartbeats. Any disconnect marks only that connection's Host offline.
 
-The frontend starts through Vite and registers its PWA service worker. Its placeholder page reports project initialization only; it does not claim connectivity to backend services.
+The Runtime Agent reconnects with exponential backoff from 1 to 30 seconds and random jitter. A successful registration resets the backoff. Cancellation closes the active connection without affecting any future Session lifecycle.
+
+The Control Plane still provides bounded graceful HTTP shutdown. The frontend remains a Phase 0 placeholder and does not claim backend connectivity.

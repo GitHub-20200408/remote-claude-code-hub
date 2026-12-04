@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent/heartbeat-ack.schema.json",
+  "title": "Agent Heartbeat Acknowledgement",
+  "allOf": [
+    {
+      "$ref": "../common/envelope.schema.json"
+    }
+  ],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": {
+      "const": "agent.heartbeat.ack"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent_id"],
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

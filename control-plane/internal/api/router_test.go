@@ -7,10 +7,11 @@ import (
 	"testing"
 
 	"github.com/remote-claude-code-hub/control-plane/internal/api/handler"
+	"github.com/remote-claude-code-hub/control-plane/internal/host"
 )
 
 func TestHealthRoutes(t *testing.T) {
-	router := NewRouter()
+	router := NewRouter(host.NewManager(), http.NotFoundHandler())
 	for _, path := range []string{"/health", "/api/v1/health"} {
 		t.Run(path, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
@@ -32,7 +33,7 @@ func TestHealthRoutes(t *testing.T) {
 
 func TestHealthRouteRejectsOtherMethods(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	NewRouter().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/health", nil))
+	NewRouter(host.NewManager(), http.NotFoundHandler()).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/health", nil))
 	if recorder.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusMethodNotAllowed)
 	}

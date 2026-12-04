@@ -11,8 +11,10 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/remote-claude-code-hub/control-plane/internal/agent"
 	"github.com/remote-claude-code-hub/control-plane/internal/api"
 	"github.com/remote-claude-code-hub/control-plane/internal/config"
+	"github.com/remote-claude-code-hub/control-plane/internal/host"
 	"github.com/remote-claude-code-hub/control-plane/pkg/logger"
 )
 
@@ -38,9 +40,19 @@ func run(configPath string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	token, err := config.LoadToken(cfg.AgentAuth.TokenFile)
+	if err != nil {
+		return err
+	}
+	if token == "" {
+		log.Warn("agent authentication is not configured")
+	}
+	hosts := host.NewManager()
+	agentService := agent.NewService(log, hosts, token)
+
 	server := &http.Server{
 		Addr:              cfg.Server.Address,
-		Handler:           api.NewRouter(),
+		Handler:           api.NewRouter(hosts, agentService),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout(),
 	}
 	serverErrors := make(chan error, 1)

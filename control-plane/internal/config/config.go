@@ -13,8 +13,13 @@ import (
 )
 
 type Config struct {
-	Server ServerConfig `yaml:"server"`
-	Log    LogConfig    `yaml:"log"`
+	Server    ServerConfig    `yaml:"server"`
+	AgentAuth AgentAuthConfig `yaml:"agent_auth"`
+	Log       LogConfig       `yaml:"log"`
+}
+
+type AgentAuthConfig struct {
+	TokenFile string `yaml:"token_file"`
 }
 
 type ServerConfig struct {

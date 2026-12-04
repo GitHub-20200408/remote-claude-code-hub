@@ -1,0 +1,18 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoadToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-token")
+	if err := os.WriteFile(path, []byte("secret-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	token, err := LoadToken(path)
+	if err != nil || token != "secret-token" {
+		t.Fatalf("LoadToken() = %q, %v", token, err)
+	}
+}

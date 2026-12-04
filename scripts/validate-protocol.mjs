@@ -16,18 +16,23 @@ const schemaPaths = [
   'common/error.schema.json',
   'agent/register.schema.json',
   'agent/heartbeat.schema.json',
+  'agent/registered.schema.json',
+  'agent/heartbeat-ack.schema.json',
 ]
 const schemas = await Promise.all(schemaPaths.map(readJSON))
 const ajv = new Ajv2020({ allErrors: true, strict: true })
 addFormats(ajv)
 ajv.addSchema(schemas)
 
-for (const [schemaPath, examplePath] of [
+const validCases = [
   ['common/envelope.schema.json', 'examples/envelope.json'],
   ['common/error.schema.json', 'examples/error.json'],
   ['agent/register.schema.json', 'examples/agent-register.json'],
   ['agent/heartbeat.schema.json', 'examples/agent-heartbeat.json'],
-]) {
+  ['agent/registered.schema.json', 'examples/agent-registered.json'],
+  ['agent/heartbeat-ack.schema.json', 'examples/agent-heartbeat-ack.json'],
+]
+for (const [schemaPath, examplePath] of validCases) {
   const validate = ajv.getSchema(schemaPath)
   const valid = validate(await readJSON(examplePath))
   if (!valid) {
@@ -35,10 +40,12 @@ for (const [schemaPath, examplePath] of [
   }
 }
 
-for (const [schemaPath, fixturePath] of [
+const invalidCases = [
   ['common/envelope.schema.json', 'tests/invalid/envelope-missing-message-id.json'],
   ['agent/heartbeat.schema.json', 'tests/invalid/agent-heartbeat-negative-sessions.json'],
-]) {
+  ['agent/registered.schema.json', 'tests/invalid/agent-registered-not-accepted.json'],
+]
+for (const [schemaPath, fixturePath] of invalidCases) {
   const validate = ajv.getSchema(schemaPath)
   const valid = validate(await readJSON(fixturePath))
   if (valid) {
@@ -46,4 +53,6 @@ for (const [schemaPath, fixturePath] of [
   }
 }
 
-console.log(`Protocol validation passed: ${schemas.length} schemas, 4 valid examples, 2 invalid fixtures.`)
+console.log(
+  `Protocol validation passed: ${schemas.length} schemas, ${validCases.length} valid examples, ${invalidCases.length} invalid fixtures.`,
+)
