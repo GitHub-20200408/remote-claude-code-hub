@@ -6,5 +6,8 @@ server:
 agent_auth:
   token_file: "./data/control-plane-agent-token"
 
+storage:
+  path: "./data/control-plane.db"
+
 log:
   level: "info"

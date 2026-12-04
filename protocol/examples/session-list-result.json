@@ -1,0 +1,17 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_108",
+  "type": "session.list.result",
+  "timestamp": "2026-12-04T10:03:01Z",
+  "payload": {
+    "sessions": [
+      {
+        "session_id": "session_001",
+        "state": "running",
+        "process_id": 1234,
+        "working_directory": "/data/projects/demo",
+        "exit_code": null
+      }
+    ]
+  }
+}

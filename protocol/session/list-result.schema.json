@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "session/list-result.schema.json",
+  "title": "Session List Result",
+  "allOf": [{ "$ref": "../common/envelope.schema.json" }],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": { "const": "session.list.result" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessions"],
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["session_id", "state", "working_directory"],
+            "properties": {
+              "session_id": { "type": "string", "minLength": 1 },
+              "state": { "enum": ["creating", "running", "stopping", "stopped", "exited", "failed", "unknown"] },
+              "process_id": { "type": ["integer", "null"], "minimum": 1 },
+              "working_directory": { "type": "string", "minLength": 1 },
+              "exit_code": { "type": ["integer", "null"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

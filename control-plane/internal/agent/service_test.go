@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 
 	gorilla "github.com/gorilla/websocket"
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
+	"github.com/remote-claude-code-hub/control-plane/internal/session"
+	"github.com/remote-claude-code-hub/control-plane/internal/storage/sqlite"
 	"github.com/remote-claude-code-hub/control-plane/pkg/logger"
 )
 
@@ -50,8 +53,8 @@ func TestServiceRegistersAndHandlesHeartbeat(t *testing.T) {
 	if response.Type != "agent.registered" || response.RequestID != "req-register" {
 		t.Fatalf("unexpected registration response: %+v", response)
 	}
-	current, ok := service.hosts.Get("agent-test")
-	if !ok || current.Status != host.StatusOnline {
+	current, err := service.hosts.Get("agent-test")
+	if err != nil || current.Status != host.StatusOnline {
 		t.Fatalf("host was not registered online: %+v", current)
 	}
 
@@ -90,13 +93,60 @@ func TestServiceRegistersAndHandlesHeartbeat(t *testing.T) {
 	}
 }
 
+func TestServiceRoutesSessionCreateCommand(t *testing.T) {
+	service := newTestService(t)
+	service.sessions.SetGateway(service)
+	server := httptest.NewServer(service)
+	defer server.Close()
+	conn := dialAuthenticated(t, server.URL)
+	defer conn.Close()
+	register, _ := newEnvelope("agent.register", "req-register", registerPayload{
+		AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64", Capabilities: []string{"session"},
+	})
+	if err := conn.WriteJSON(register); err != nil {
+		t.Fatal(err)
+	}
+	var registered envelope
+	if err := conn.ReadJSON(&registered); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		var command envelope
+		if err := conn.ReadJSON(&command); err != nil || command.Type != "session.create" {
+			return
+		}
+		var create map[string]any
+		_ = json.Unmarshal(command.Payload, &create)
+		accepted, _ := newEnvelope("session.create.accepted", command.RequestID, map[string]any{
+			"session_id": create["session_id"], "accepted": true,
+		})
+		_ = conn.WriteJSON(accepted)
+	}()
+	created, err := service.sessions.Create(context.Background(), "http-request-1", session.CreateRequest{
+		HostID: "agent-test", Name: "Demo", WorkingDirectory: "/data/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == "" || created.State != session.StateCreating {
+		t.Fatalf("created session = %+v", created)
+	}
+}
+
 func newTestService(t *testing.T) *Service {
 	t.Helper()
 	log, err := logger.New("debug", &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := NewService(log, host.NewManager(), "test-secret")
+	database, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	hosts := host.NewManager(database)
+	sessions := session.NewManager(session.NewStore(database), hosts)
+	service := NewService(log, hosts, "test-secret", sessions)
 	service.heartbeatTimeout = time.Second
 	return service
 }

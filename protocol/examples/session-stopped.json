@@ -1,0 +1,8 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_105",
+  "request_id": "req_104",
+  "type": "session.stopped",
+  "timestamp": "2026-12-04T10:01:01Z",
+  "payload": { "session_id": "session_001", "state": "stopped" }
+}

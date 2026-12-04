@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "session/create.schema.json",
+  "title": "Session Create",
+  "allOf": [{ "$ref": "../common/envelope.schema.json" }],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": { "const": "session.create" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "working_directory", "command"],
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1 },
+        "workspace_id": { "type": "string", "minLength": 1 },
+        "working_directory": { "type": "string", "minLength": 1 },
+        "command": { "const": "claude" },
+        "environment": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    }
+  }
+}

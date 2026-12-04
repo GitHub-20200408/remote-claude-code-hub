@@ -1,7 +1,8 @@
 package host
 
 import (
-	"sort"
+	"database/sql"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -33,89 +34,104 @@ type Registration struct {
 	Architecture string
 }
 
-type entry struct {
-	host         Host
-	connectionID uint64
-}
-
 type Manager struct {
-	mu               sync.RWMutex
-	hosts            map[string]entry
+	db               *sql.DB
+	mu               sync.Mutex
+	connections      map[string]uint64
 	nextConnectionID uint64
 }
 
-func NewManager() *Manager {
-	return &Manager{hosts: make(map[string]entry)}
+func NewManager(db *sql.DB) *Manager {
+	return &Manager{db: db, connections: make(map[string]uint64)}
 }
 
-func (m *Manager) Register(registration Registration) uint64 {
+func (m *Manager) Register(registration Registration) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	m.nextConnectionID++
-	now := time.Now().UTC()
-	registeredAt := now
-	if previous, ok := m.hosts[registration.AgentID]; ok {
-		registeredAt = previous.host.RegisteredAt
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := m.db.Exec(`INSERT INTO hosts (
+		id, agent_id, hostname, os, architecture, agent_version, status, last_seen_at, registered_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(agent_id) DO UPDATE SET
+		hostname = excluded.hostname, os = excluded.os, architecture = excluded.architecture,
+		agent_version = excluded.agent_version, status = excluded.status, last_seen_at = excluded.last_seen_at`,
+		registration.AgentID, registration.AgentID, registration.Hostname, registration.OS,
+		registration.Architecture, registration.AgentVersion, StatusOnline, now, now)
+	if err != nil {
+		return 0, fmt.Errorf("persist host registration: %w", err)
 	}
-	m.hosts[registration.AgentID] = entry{
-		host: Host{
-			ID:           registration.AgentID,
-			AgentID:      registration.AgentID,
-			Hostname:     registration.Hostname,
-			OS:           registration.OS,
-			Architecture: registration.Architecture,
-			AgentVersion: registration.AgentVersion,
-			Status:       StatusOnline,
-			LastSeenAt:   now,
-			RegisteredAt: registeredAt,
-		},
-		connectionID: m.nextConnectionID,
-	}
-	return m.nextConnectionID
+	m.connections[registration.AgentID] = m.nextConnectionID
+	return m.nextConnectionID, nil
 }
 
 func (m *Manager) Heartbeat(agentID string, connectionID uint64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	current, ok := m.hosts[agentID]
-	if !ok || current.connectionID != connectionID {
+	if m.connections[agentID] != connectionID {
 		return false
 	}
-	current.host.Status = StatusOnline
-	current.host.LastSeenAt = time.Now().UTC()
-	m.hosts[agentID] = current
-	return true
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := m.db.Exec("UPDATE hosts SET status = ?, last_seen_at = ? WHERE agent_id = ?", StatusOnline, now, agentID)
+	if err != nil {
+		return false
+	}
+	updated, err := result.RowsAffected()
+	return err == nil && updated == 1
 }
 
-func (m *Manager) Offline(agentID string, connectionID uint64) {
+func (m *Manager) Offline(agentID string, connectionID uint64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	current, ok := m.hosts[agentID]
-	if !ok || current.connectionID != connectionID {
-		return
+	if m.connections[agentID] != connectionID {
+		return nil
 	}
-	current.host.Status = StatusOffline
-	m.hosts[agentID] = current
+	if _, err := m.db.Exec("UPDATE hosts SET status = ? WHERE agent_id = ?", StatusOffline, agentID); err != nil {
+		return fmt.Errorf("mark host offline: %w", err)
+	}
+	delete(m.connections, agentID)
+	return nil
 }
 
-func (m *Manager) Get(agentID string) (Host, bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	current, ok := m.hosts[agentID]
-	return current.host, ok
+func (m *Manager) Get(agentID string) (Host, error) {
+	row := m.db.QueryRow(`SELECT id, agent_id, hostname, os, architecture, agent_version, status, last_seen_at, registered_at FROM hosts WHERE agent_id = ?`, agentID)
+	return scanHost(row)
 }
 
-func (m *Manager) List() []Host {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	hosts := make([]Host, 0, len(m.hosts))
-	for _, current := range m.hosts {
-		hosts = append(hosts, current.host)
+func (m *Manager) List() ([]Host, error) {
+	rows, err := m.db.Query(`SELECT id, agent_id, hostname, os, architecture, agent_version, status, last_seen_at, registered_at FROM hosts ORDER BY id`)
+	if err != nil {
+		return nil, err
 	}
-	sort.Slice(hosts, func(i, j int) bool { return hosts[i].ID < hosts[j].ID })
-	return hosts
+	defer rows.Close()
+	hosts := make([]Host, 0)
+	for rows.Next() {
+		current, err := scanHost(rows)
+		if err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, current)
+	}
+	return hosts, rows.Err()
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanHost(row rowScanner) (Host, error) {
+	var current Host
+	var lastSeen, registered string
+	if err := row.Scan(&current.ID, &current.AgentID, &current.Hostname, &current.OS, &current.Architecture,
+		&current.AgentVersion, &current.Status, &lastSeen, &registered); err != nil {
+		return Host{}, err
+	}
+	var err error
+	current.LastSeenAt, err = time.Parse(time.RFC3339Nano, lastSeen)
+	if err != nil {
+		return Host{}, err
+	}
+	current.RegisteredAt, err = time.Parse(time.RFC3339Nano, registered)
+	return current, err
 }

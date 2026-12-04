@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "session/exited.schema.json",
+  "title": "Session Exited",
+  "allOf": [{ "$ref": "../common/envelope.schema.json" }],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": { "const": "session.exited" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "process_id", "exit_code", "state"],
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1 },
+        "process_id": { "type": "integer", "minimum": 1 },
+        "exit_code": { "type": "integer" },
+        "state": { "const": "exited" }
+      }
+    }
+  }
+}

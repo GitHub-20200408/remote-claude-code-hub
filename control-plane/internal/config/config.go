@@ -15,11 +15,16 @@ import (
 type Config struct {
 	Server    ServerConfig    `yaml:"server"`
 	AgentAuth AgentAuthConfig `yaml:"agent_auth"`
+	Storage   StorageConfig   `yaml:"storage"`
 	Log       LogConfig       `yaml:"log"`
 }
 
 type AgentAuthConfig struct {
 	TokenFile string `yaml:"token_file"`
+}
+
+type StorageConfig struct {
+	Path string `yaml:"path"`
 }
 
 type ServerConfig struct {
@@ -39,7 +44,8 @@ func Default() Config {
 			ReadHeaderTimeoutSeconds: 5,
 			ShutdownTimeoutSeconds:   10,
 		},
-		Log: LogConfig{Level: "info"},
+		Storage: StorageConfig{Path: "./data/control-plane.db"},
+		Log:     LogConfig{Level: "info"},
 	}
 }
 
@@ -67,6 +73,9 @@ func Load(path string) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if c.Storage.Path == "" {
+		return fmt.Errorf("storage.path is required")
+	}
 	if _, _, err := net.SplitHostPort(c.Server.Address); err != nil {
 		return fmt.Errorf("invalid server.address: %w", err)
 	}

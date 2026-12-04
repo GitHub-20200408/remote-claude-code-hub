@@ -1,0 +1,12 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_109",
+  "request_id": "req_109",
+  "type": "session.create",
+  "timestamp": "2026-12-04T10:00:00Z",
+  "payload": {
+    "session_id": "session_002",
+    "working_directory": "/data/projects/demo",
+    "command": "bash"
+  }
+}

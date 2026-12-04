@@ -3,6 +3,7 @@ package connection
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	gorilla "github.com/gorilla/websocket"
+	"github.com/remote-claude-code-hub/runtime-agent/internal/session"
 )
 
 type Config struct {
@@ -27,11 +29,18 @@ type Config struct {
 	HandshakeTimeout  time.Duration
 }
 
+type SessionManager interface {
+	Create(ctx context.Context, requestID string, payload session.CreatePayload) (session.CreateResult, error)
+	Stop(ctx context.Context, requestID string, payload session.StopPayload) (session.Stopped, error)
+	List() (session.ListResult, error)
+}
+
 type WebSocketManager struct {
 	config    Config
 	logger    *slog.Logger
 	dialer    *gorilla.Dialer
 	startedAt time.Time
+	sessions  SessionManager
 
 	mu      sync.Mutex
 	conn    *gorilla.Conn
@@ -60,6 +69,10 @@ func NewWebSocketManager(config Config, logger *slog.Logger) *WebSocketManager {
 		dialer:    &gorilla.Dialer{HandshakeTimeout: config.HandshakeTimeout},
 		startedAt: time.Now(),
 	}
+}
+
+func (m *WebSocketManager) SetSessionManager(sessions SessionManager) {
+	m.sessions = sessions
 }
 
 func (m *WebSocketManager) Run(ctx context.Context) error {
@@ -134,9 +147,19 @@ func (m *WebSocketManager) runConnection(ctx context.Context) (bool, error) {
 		heartbeatInterval = time.Duration(registered.HeartbeatIntervalSeconds) * time.Second
 	}
 	m.logger.Info("control plane connection registered", "agent_id", m.config.AgentID)
+	if m.sessions != nil {
+		sessions, err := m.sessions.List()
+		if err != nil {
+			return true, fmt.Errorf("list local sessions: %w", err)
+		}
+		message, _ := newEnvelope("session.list.result", "", sessions)
+		if err := m.writeJSON(conn, message); err != nil {
+			return true, fmt.Errorf("send session reconciliation: %w", err)
+		}
+	}
 
 	readErrors := make(chan error, 1)
-	go func() { readErrors <- m.readLoop(conn, heartbeatInterval) }()
+	go func() { readErrors <- m.readLoop(ctx, conn, heartbeatInterval) }()
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 
@@ -157,7 +180,7 @@ func (m *WebSocketManager) runConnection(ctx context.Context) (bool, error) {
 	}
 }
 
-func (m *WebSocketManager) readLoop(conn *gorilla.Conn, heartbeatInterval time.Duration) error {
+func (m *WebSocketManager) readLoop(ctx context.Context, conn *gorilla.Conn, heartbeatInterval time.Duration) error {
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(3 * heartbeatInterval)); err != nil {
 			return err
@@ -175,12 +198,81 @@ func (m *WebSocketManager) readLoop(conn *gorilla.Conn, heartbeatInterval time.D
 			if err := json.Unmarshal(message.Payload, &ack); err != nil || ack.AgentID != m.config.AgentID {
 				return fmt.Errorf("invalid heartbeat acknowledgement")
 			}
+		case "session.create":
+			go m.handleSessionCreate(ctx, conn, message)
+		case "session.stop":
+			go m.handleSessionStop(ctx, conn, message)
 		case "error":
 			return protocolError(message)
 		default:
 			m.logger.Warn("ignoring unsupported control plane message", "type", message.Type)
 		}
 	}
+}
+
+func (m *WebSocketManager) handleSessionCreate(ctx context.Context, conn *gorilla.Conn, message envelope) {
+	var payload session.CreatePayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	if m.sessions == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "INTERNAL_ERROR", Message: "session manager is unavailable", Retryable: true})
+		return
+	}
+	result, err := m.sessions.Create(ctx, message.RequestID, payload)
+	if err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	response, _ := newEnvelope("session.create.accepted", message.RequestID, result.Accepted)
+	if err := m.writeJSON(conn, response); err != nil {
+		return
+	}
+	if result.Started != nil {
+		started, _ := newEnvelope("session.started", "", result.Started)
+		_ = m.writeJSON(conn, started)
+	}
+}
+
+func (m *WebSocketManager) handleSessionStop(ctx context.Context, conn *gorilla.Conn, message envelope) {
+	var payload session.StopPayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	if m.sessions == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "INTERNAL_ERROR", Message: "session manager is unavailable", Retryable: true})
+		return
+	}
+	stopped, err := m.sessions.Stop(ctx, message.RequestID, payload)
+	if err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	response, _ := newEnvelope("session.stopped", message.RequestID, stopped)
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) SendSessionEvent(messageType string, payload any) error {
+	m.mu.Lock()
+	conn := m.conn
+	m.mu.Unlock()
+	if conn == nil {
+		return fmt.Errorf("control plane is not connected")
+	}
+	message, _ := newEnvelope(messageType, "", payload)
+	return m.writeJSON(conn, message)
+}
+
+func (m *WebSocketManager) writeSessionError(conn *gorilla.Conn, requestID string, err error) {
+	code, message, retryable := "INTERNAL_ERROR", err.Error(), true
+	var protocolErr *session.ProtocolError
+	if errors.As(err, &protocolErr) {
+		code, message, retryable = protocolErr.Code, protocolErr.Message, protocolErr.Retryable
+	}
+	response, _ := newEnvelope("error", requestID, errorPayload{Code: code, Message: message, Retryable: retryable})
+	_ = m.writeJSON(conn, response)
 }
 
 func (m *WebSocketManager) writeJSON(conn *gorilla.Conn, value any) error {

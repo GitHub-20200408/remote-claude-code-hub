@@ -1,0 +1,7 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_106",
+  "type": "session.exited",
+  "timestamp": "2026-12-04T10:02:00Z",
+  "payload": { "session_id": "session_001", "process_id": 1234, "exit_code": 0, "state": "exited" }
+}

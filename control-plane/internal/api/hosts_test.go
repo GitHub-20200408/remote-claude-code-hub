@@ -7,13 +7,16 @@ import (
 	"testing"
 
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
+	"github.com/remote-claude-code-hub/control-plane/internal/session"
 )
 
 func TestHostRoutesExposeAgentStatus(t *testing.T) {
-	hosts := host.NewManager()
-	hosts.Register(host.Registration{AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64"})
-	router := NewRouter(hosts, http.NotFoundHandler())
-
+	db := openAPITestDB(t)
+	hosts := host.NewManager(db)
+	if _, err := hosts.Register(host.Registration{AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(hosts, session.NewManager(session.NewStore(db), hosts), http.NotFoundHandler())
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/hosts/agent-test", nil))
 	if recorder.Code != http.StatusOK {

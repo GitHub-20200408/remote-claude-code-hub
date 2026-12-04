@@ -64,6 +64,10 @@ func newEnvelope(messageType, requestID string, payload any) (envelope, error) {
 	}, nil
 }
 
+func newRequestID() string {
+	return fmt.Sprintf("req_%d_%d", time.Now().UnixNano(), messageSequence.Add(1))
+}
+
 func validateEnvelope(message envelope) (string, error) {
 	if message.ProtocolVersion != protocolVersion {
 		return "PROTOCOL_VERSION_UNSUPPORTED", fmt.Errorf("unsupported protocol version %q", message.ProtocolVersion)

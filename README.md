@@ -1,29 +1,29 @@
 # Remote Claude Code Hub
 
-Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository currently contains the **Phase 1 communication foundation**, not the complete V1 product.
+Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository currently contains the **Phase 2 Host and Session lifecycle foundation**, not the complete V1 product.
 
 The authoritative product and implementation baseline is [`docs/REMOTE_CLAUDE_CODE_HUB_V1.md`](docs/REMOTE_CLAUDE_CODE_HUB_V1.md).
 
 ## Architecture
 
-- **Frontend:** React, TypeScript, Vite, PWA, and xterm.js dependency.
-- **Control Plane:** independent Go module, health and Host-status APIs, Bearer-authenticated Agent WebSocket endpoint, registration, heartbeat, and in-memory online state.
-- **Runtime Agent:** independent Go module with WSS connection, registration, heartbeat acknowledgements, read timeouts, and exponential-backoff reconnect with jitter.
-- **Protocol:** language-neutral JSON Schema definitions and validation fixtures.
+- **Frontend:** React, TypeScript, Vite, PWA, and xterm.js dependency; business UI is not implemented yet.
+- **Control Plane:** Go modular monolith with persistent Host/Session records, health and management APIs, Agent command routing, and reconnect reconciliation.
+- **Runtime Agent:** Go module with WSS transport, independent SQLite storage, controlled Claude Code process startup, Session lifecycle, persistent command idempotency, and parallel Session management.
+- **Protocol:** fourteen language-neutral JSON Schema definitions with positive and negative fixtures.
 
-The browser connects only to the Control Plane. Runtime Agents actively connect to the Control Plane over WSS; direct browser-to-Agent access and Agent access to Control Plane storage are not permitted.
+The browser connects only to the Control Plane. Runtime Agents actively connect over WSS. The two SQLite databases are independent, and Runtime Agents never access Control Plane storage.
 
 ## Repository layout
 
 ```text
 remote-claude-code-hub/
 ├── frontend/          # Web/PWA application
-├── control-plane/     # Control Plane Go module
-├── runtime-agent/     # Runtime Agent Go module
+├── control-plane/     # Control Plane Go module and SQLite migrations
+├── runtime-agent/     # Runtime Agent Go module and local SQLite migrations
 ├── protocol/          # JSON Schema and protocol fixtures
 ├── deploy/            # Deployment assets for later phases
 ├── scripts/           # Repository development scripts
-├── docs/              # Product and architecture documentation
+├── docs/              # Product, architecture, and technical documentation
 └── .github/workflows/ # Continuous integration
 ```
 
@@ -45,45 +45,51 @@ go -C runtime-agent mod download
 ## Development commands
 
 ```sh
-make dev    # Start frontend, Control Plane, and Runtime Agent
-make build  # Build the frontend and compile both Go modules
-make test   # Run frontend, Go, and Protocol tests
-make lint   # Run ESLint, go vet, and Protocol validation
-make clean  # Remove generated frontend and binary output directories
+make dev
+make build
+make test
+make lint
+make clean
 ```
 
 The equivalent `npm run dev|build|test|lint|clean` commands are available when Make is not installed.
 
-The frontend uses Vite's default port (`5173`). The Control Plane listens on `:8080` by default and exposes:
+## HTTP and Agent endpoints
 
 ```text
-GET /health
-GET /api/v1/health
-GET /api/v1/hosts
-GET /api/v1/hosts/{host_id}
-GET /ws/agent             # Agent WebSocket upgrade, Bearer authentication required
+GET  /health
+GET  /api/v1/health
+GET  /api/v1/hosts
+GET  /api/v1/hosts/{host_id}
+GET  /api/v1/sessions
+POST /api/v1/sessions
+GET  /api/v1/sessions/{session_id}
+POST /api/v1/sessions/{session_id}/stop
+GET  /ws/agent
 ```
 
-Without local YAML configuration, the Runtime Agent remains idle and the Control Plane health endpoints remain available, but Agent authentication is disabled. Configure both services to enable the Phase 1 connection flow.
+`POST /api/v1/sessions` accepts only `host_id`, `name`, optional `workspace_id`, and `working_directory`. It does not accept a command. The Control Plane generates the Session ID and sends the fixed logical command `claude` to the Agent. `Idempotency-Key` can be used to retry creation without creating another Session.
+
+The Runtime Agent uses the administrator-configured executable, arguments, and environment. Arbitrary Shell commands and per-request environment overrides are rejected.
 
 ## Configuration
 
-Example files are provided at:
+Example files:
 
 - `frontend/.env.example`
 - `control-plane/configs/config.example.yaml`
 - `runtime-agent/configs/config.example.yaml`
 
-The Go services use defaults when `-config` is omitted. To supply local YAML files:
+Run with local configuration:
 
 ```sh
 go -C control-plane run ./cmd/server -config configs/config.yaml
 go -C runtime-agent run ./cmd/agent -config configs/config.yaml
 ```
 
-Phase 1 uses a bootstrap Bearer token loaded from `agent_auth.token_file` on the Control Plane and `security.token_file` on the Runtime Agent. The files must contain the same token. The token is sent only in the WebSocket HTTP `Authorization` header, never in the JSON payload. Production Agent URLs must use `wss://`; TLS termination can be provided by the deployment proxy.
+Control Plane storage defaults to `./data/control-plane.db`. Agent storage defaults to `agent.db` under its configured `runtime.data_dir`. Agent authentication uses `agent_auth.token_file` on the Control Plane and `security.token_file` on the Runtime Agent; the bootstrap token files must contain the same value. Production Agent URLs must use `wss://`.
 
-Local configuration, token files under `data/`, and environment files are ignored by Git. Never commit credentials or Agent tokens.
+Local configuration, databases, and token files under `data/` are ignored by Git. Never commit credentials or Agent tokens.
 
 ## Protocol validation
 
@@ -91,18 +97,19 @@ Local configuration, token files under `data/`, and environment files are ignore
 npm run test:protocol
 ```
 
-The validator compiles all six Phase 1 schemas, accepts every valid example, and rejects negative fixtures. JSON Schema remains the protocol source of truth. See [Agent Protocol](docs/technical/agent-protocol.md) for the connection sequence and timeout rules.
+The validator compiles all fourteen schemas and validates positive and negative fixtures. See [Agent Protocol](docs/technical/agent-protocol.md) and [Session Lifecycle](docs/technical/session-lifecycle.md).
 
 ## Documentation
 
 - [Architecture overview](docs/architecture/overview.md)
 - [Module design](docs/architecture/module-design.md)
 - [Architecture decisions](docs/architecture/architecture-decisions.md)
+- [Database design](docs/technical/database-design.md)
+- [Session lifecycle](docs/technical/session-lifecycle.md)
 - [Open questions](docs/architecture/open-questions.md)
-- [Agent protocol](docs/technical/agent-protocol.md)
 
 ## Current phase and next step
 
-Phase 1 provides authenticated Agent connection, registration, heartbeat, reconnect, and Host online/offline status. Host state is currently in memory; persistence and business lifecycle management are intentionally deferred.
+Phase 2 provides persistent Host/Session records, Session create/list/get/stop, parallel process management, persistent idempotency, and Session reconciliation after Agent reconnect. Agent restart cannot yet reattach an existing PTY: affected active records become `unknown` until the Phase 3 terminal-persistence design is selected.
 
-Phase 2 will add Host and Session models, SQLite persistence, Session create/stop commands, process and Session managers, idempotency, and post-reconnect Session reconciliation. Workspace, PTY, Terminal, and Chat workflows remain outside the current implementation.
+Phase 3 will implement direct-PTY and tmux PoCs, test disconnect/restart behavior, compare resource and operational costs, and record the final ADR. Web Terminal, Workspace management, and Chat remain later phases.

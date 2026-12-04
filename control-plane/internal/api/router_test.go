@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,15 +9,16 @@ import (
 
 	"github.com/remote-claude-code-hub/control-plane/internal/api/handler"
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
+	"github.com/remote-claude-code-hub/control-plane/internal/session"
+	"github.com/remote-claude-code-hub/control-plane/internal/storage/sqlite"
 )
 
 func TestHealthRoutes(t *testing.T) {
-	router := NewRouter(host.NewManager(), http.NotFoundHandler())
+	router := newTestRouter(t)
 	for _, path := range []string{"/health", "/api/v1/health"} {
 		t.Run(path, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
-
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
 			}
@@ -33,8 +35,30 @@ func TestHealthRoutes(t *testing.T) {
 
 func TestHealthRouteRejectsOtherMethods(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	NewRouter(host.NewManager(), http.NotFoundHandler()).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/health", nil))
+	newTestRouter(t).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/health", nil))
 	if recorder.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusMethodNotAllowed)
 	}
+}
+
+func newTestRouter(t *testing.T) http.Handler {
+	t.Helper()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	hosts := host.NewManager(db)
+	sessions := session.NewManager(session.NewStore(db), hosts)
+	return NewRouter(hosts, sessions, http.NotFoundHandler())
+}
+
+func openAPITestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
 }

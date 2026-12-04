@@ -15,6 +15,8 @@ import (
 	"github.com/remote-claude-code-hub/control-plane/internal/api"
 	"github.com/remote-claude-code-hub/control-plane/internal/config"
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
+	"github.com/remote-claude-code-hub/control-plane/internal/session"
+	"github.com/remote-claude-code-hub/control-plane/internal/storage/sqlite"
 	"github.com/remote-claude-code-hub/control-plane/pkg/logger"
 )
 
@@ -47,12 +49,19 @@ func run(configPath string) error {
 	if token == "" {
 		log.Warn("agent authentication is not configured")
 	}
-	hosts := host.NewManager()
-	agentService := agent.NewService(log, hosts, token)
+	database, err := sqlite.Open(cfg.Storage.Path)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	hosts := host.NewManager(database)
+	sessions := session.NewManager(session.NewStore(database), hosts)
+	agentService := agent.NewService(log, hosts, token, sessions)
+	sessions.SetGateway(agentService)
 
 	server := &http.Server{
 		Addr:              cfg.Server.Address,
-		Handler:           api.NewRouter(hosts, agentService),
+		Handler:           api.NewRouter(hosts, sessions, agentService),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout(),
 	}
 	serverErrors := make(chan error, 1)

@@ -44,7 +44,10 @@ type WorkspaceConfig struct {
 }
 
 type SessionConfig struct {
-	MaxSessions int `yaml:"max_sessions"`
+	MaxSessions int               `yaml:"max_sessions"`
+	Command     string            `yaml:"command"`
+	Args        []string          `yaml:"args"`
+	Environment map[string]string `yaml:"environment"`
 }
 
 type LogConfig struct {
@@ -58,7 +61,7 @@ func Default() Config {
 			DataDir: "./data",
 			LogDir:  "./logs",
 		},
-		Session: SessionConfig{MaxSessions: 5},
+		Session: SessionConfig{MaxSessions: 5, Command: "claude", Args: []string{}, Environment: map[string]string{}},
 		Log:     LogConfig{Level: "info"},
 	}
 }
@@ -106,6 +109,9 @@ func (c Config) Validate() error {
 	}
 	if c.Session.MaxSessions <= 0 {
 		return fmt.Errorf("session.max_sessions must be positive")
+	}
+	if c.Session.Command == "" {
+		return fmt.Errorf("session.command is required")
 	}
 	switch c.Log.Level {
 	case "debug", "info", "warn", "error":

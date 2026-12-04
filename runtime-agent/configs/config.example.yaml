@@ -19,6 +19,9 @@ workspace:
 
 session:
   max_sessions: 5
+  command: "claude"
+  args: []
+  environment: {}
 
 log:
   level: "info"

@@ -18,6 +18,14 @@ const schemaPaths = [
   'agent/heartbeat.schema.json',
   'agent/registered.schema.json',
   'agent/heartbeat-ack.schema.json',
+  'session/create.schema.json',
+  'session/create-accepted.schema.json',
+  'session/started.schema.json',
+  'session/stop.schema.json',
+  'session/stopped.schema.json',
+  'session/exited.schema.json',
+  'session/list.schema.json',
+  'session/list-result.schema.json',
 ]
 const schemas = await Promise.all(schemaPaths.map(readJSON))
 const ajv = new Ajv2020({ allErrors: true, strict: true })
@@ -31,6 +39,14 @@ const validCases = [
   ['agent/heartbeat.schema.json', 'examples/agent-heartbeat.json'],
   ['agent/registered.schema.json', 'examples/agent-registered.json'],
   ['agent/heartbeat-ack.schema.json', 'examples/agent-heartbeat-ack.json'],
+  ['session/create.schema.json', 'examples/session-create.json'],
+  ['session/create-accepted.schema.json', 'examples/session-create-accepted.json'],
+  ['session/started.schema.json', 'examples/session-started.json'],
+  ['session/stop.schema.json', 'examples/session-stop.json'],
+  ['session/stopped.schema.json', 'examples/session-stopped.json'],
+  ['session/exited.schema.json', 'examples/session-exited.json'],
+  ['session/list.schema.json', 'examples/session-list.json'],
+  ['session/list-result.schema.json', 'examples/session-list-result.json'],
 ]
 for (const [schemaPath, examplePath] of validCases) {
   const validate = ajv.getSchema(schemaPath)
@@ -44,6 +60,7 @@ const invalidCases = [
   ['common/envelope.schema.json', 'tests/invalid/envelope-missing-message-id.json'],
   ['agent/heartbeat.schema.json', 'tests/invalid/agent-heartbeat-negative-sessions.json'],
   ['agent/registered.schema.json', 'tests/invalid/agent-registered-not-accepted.json'],
+  ['session/create.schema.json', 'tests/invalid/session-create-arbitrary-command.json'],
 ]
 for (const [schemaPath, fixturePath] of invalidCases) {
   const validate = ajv.getSchema(schemaPath)
