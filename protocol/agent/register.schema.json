@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent/register.schema.json",
+  "title": "Agent Register",
+  "allOf": [
+    {
+      "$ref": "../common/envelope.schema.json"
+    }
+  ],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": {
+      "const": "agent.register"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent_id", "agent_version", "hostname", "os", "architecture", "capabilities"],
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hostname": {
+          "type": "string",
+          "minLength": 1
+        },
+        "os": {
+          "const": "linux"
+        },
+        "architecture": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

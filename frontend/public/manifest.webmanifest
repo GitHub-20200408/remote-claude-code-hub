@@ -1,0 +1,9 @@
+{
+  "name": "Remote Claude Code Hub",
+  "short_name": "Claude Hub",
+  "description": "Manage remote Claude Code sessions.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f5f2",
+  "theme_color": "#f7f5f2"
+}

@@ -1,0 +1,13 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_011",
+  "type": "agent.heartbeat",
+  "timestamp": "2026-12-04T10:00:15Z",
+  "payload": {
+    "agent_id": "agent_001",
+    "session_count": 2,
+    "cpu_usage_percent": 18.5,
+    "memory_used_bytes": 268435456,
+    "uptime_seconds": 3600
+  }
+}

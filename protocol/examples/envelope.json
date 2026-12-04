@@ -1,0 +1,8 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_001",
+  "request_id": "req_001",
+  "type": "session.create",
+  "timestamp": "2026-12-04T10:00:00Z",
+  "payload": {}
+}

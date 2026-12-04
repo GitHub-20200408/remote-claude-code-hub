@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Build outputs
+frontend/dist/
+frontend/dev-dist/
+control-plane/bin/
+runtime-agent/bin/
+*.exe
+
+# Test and coverage output
+coverage/
+*.out
+
+# Runtime data and logs
+data/
+logs/
+*.log
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.local
+control-plane/configs/config.yaml
+runtime-agent/configs/config.yaml
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

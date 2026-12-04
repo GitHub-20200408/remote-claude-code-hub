@@ -1,0 +1,12 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_201",
+  "request_id": "req_101",
+  "type": "error",
+  "timestamp": "2026-12-04T10:00:03Z",
+  "payload": {
+    "code": "WORKSPACE_NOT_FOUND",
+    "message": "Workspace directory does not exist",
+    "retryable": false
+  }
+}

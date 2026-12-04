@@ -1,0 +1,21 @@
+agent:
+  id: "agent_001"
+  name: "development-server"
+
+control_plane:
+  url: "wss://hub.example.com/ws/agent"
+
+runtime:
+  data_dir: "/var/lib/remote-claude-agent"
+  log_dir: "/var/log/remote-claude-agent"
+
+workspace:
+  allowed_directories:
+    - "/data/projects"
+    - "/home/developer/projects"
+
+session:
+  max_sessions: 5
+
+log:
+  level: "info"

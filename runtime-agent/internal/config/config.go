@@ -1,0 +1,108 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Config struct {
+	Agent        AgentConfig        `yaml:"agent"`
+	ControlPlane ControlPlaneConfig `yaml:"control_plane"`
+	Runtime      RuntimeConfig      `yaml:"runtime"`
+	Workspace    WorkspaceConfig    `yaml:"workspace"`
+	Session      SessionConfig      `yaml:"session"`
+	Log          LogConfig          `yaml:"log"`
+}
+
+type AgentConfig struct {
+	ID   string `yaml:"id"`
+	Name string `yaml:"name"`
+}
+
+type ControlPlaneConfig struct {
+	URL string `yaml:"url"`
+}
+
+type RuntimeConfig struct {
+	DataDir string `yaml:"data_dir"`
+	LogDir  string `yaml:"log_dir"`
+}
+
+type WorkspaceConfig struct {
+	AllowedDirectories []string `yaml:"allowed_directories"`
+}
+
+type SessionConfig struct {
+	MaxSessions int `yaml:"max_sessions"`
+}
+
+type LogConfig struct {
+	Level string `yaml:"level"`
+}
+
+func Default() Config {
+	return Config{
+		Agent: AgentConfig{ID: "agent-local", Name: "local-development"},
+		Runtime: RuntimeConfig{
+			DataDir: "./data",
+			LogDir:  "./logs",
+		},
+		Session: SessionConfig{MaxSessions: 5},
+		Log:     LogConfig{Level: "info"},
+	}
+}
+
+func Load(path string) (Config, error) {
+	cfg := Default()
+	if path == "" {
+		return cfg, nil
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+		return Config{}, fmt.Errorf("decode config: %w", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func (c Config) Validate() error {
+	if c.Agent.ID == "" {
+		return fmt.Errorf("agent.id is required")
+	}
+	if c.Agent.Name == "" {
+		return fmt.Errorf("agent.name is required")
+	}
+	if c.ControlPlane.URL != "" {
+		parsed, err := url.Parse(c.ControlPlane.URL)
+		if err != nil || parsed.Scheme != "wss" || parsed.Host == "" {
+			return fmt.Errorf("control_plane.url must be an absolute wss URL")
+		}
+	}
+	if c.Runtime.DataDir == "" || c.Runtime.LogDir == "" {
+		return fmt.Errorf("runtime data_dir and log_dir are required")
+	}
+	if c.Session.MaxSessions <= 0 {
+		return fmt.Errorf("session.max_sessions must be positive")
+	}
+	switch c.Log.Level {
+	case "debug", "info", "warn", "error":
+		return nil
+	default:
+		return fmt.Errorf("unsupported log.level %q", c.Log.Level)
+	}
+}

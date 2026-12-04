@@ -1,0 +1,15 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_010",
+  "request_id": "req_010",
+  "type": "agent.register",
+  "timestamp": "2026-12-04T10:00:00Z",
+  "payload": {
+    "agent_id": "agent_001",
+    "agent_version": "0.1.0",
+    "hostname": "development-server",
+    "os": "linux",
+    "architecture": "amd64",
+    "capabilities": ["session", "terminal", "workspace"]
+  }
+}

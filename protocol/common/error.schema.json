@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "common/error.schema.json",
+  "title": "Protocol Error",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    }
+  ],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": {
+      "const": "error"
+    },
+    "payload": {
+      "$ref": "#/$defs/errorPayload"
+    }
+  },
+  "$defs": {
+    "errorPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": {
+          "enum": [
+            "UNAUTHORIZED",
+            "PROTOCOL_VERSION_UNSUPPORTED",
+            "INVALID_MESSAGE",
+            "SESSION_NOT_FOUND",
+            "SESSION_ALREADY_RUNNING",
+            "WORKSPACE_NOT_FOUND",
+            "WORKSPACE_ACCESS_DENIED",
+            "PROCESS_START_FAILED",
+            "RESOURCE_LIMIT_EXCEEDED",
+            "INTERNAL_ERROR"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
