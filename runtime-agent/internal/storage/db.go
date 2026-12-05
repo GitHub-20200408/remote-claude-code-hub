@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -36,7 +37,7 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err := db.Exec("UPDATE sessions SET state = 'unknown', updated_at = CURRENT_TIMESTAMP WHERE state IN ('creating', 'running', 'stopping')"); err != nil {
+	if _, err := db.Exec("UPDATE sessions SET state = 'unknown', updated_at = ? WHERE state IN ('creating', 'running', 'stopping')", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("restore session states: %w", err)
 	}

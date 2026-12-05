@@ -1,0 +1,8 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_108",
+  "request_id": "req_108",
+  "type": "session.delete",
+  "timestamp": "2026-12-05T05:01:00Z",
+  "payload": { "session_id": "session_001", "delete_history": true }
+}

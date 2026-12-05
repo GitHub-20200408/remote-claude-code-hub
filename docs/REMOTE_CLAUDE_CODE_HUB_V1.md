@@ -732,6 +732,10 @@ Agent 注册必须进行身份认证，不能只信任 JSON 中的 agent\_id。
 - `session.started`
 - `session.stop`
 - `session.stopped`
+- `session.restart`
+- `session.restart.accepted`
+- `session.delete`
+- `session.deleted`
 - `session.state`
 - `session.exited`
 - `session.list`
@@ -902,7 +906,9 @@ creating
 failed
 ```
 
-Agent 离线时，不能直接把 Session 标记成 stopped。
+每个 Hub Session 表示一个持续任务，并在 Runtime 中绑定当前激活的 Claude UUID。创建时使用 `claude --session-id <uuid>`；在 Claude Code 内 `/resume` 切换后，Agent 通过 Claude 的 `sessions/<PID>.json` 注册表追踪并持久化新的激活 UUID。多个 Hub Session 可以绑定同一个 Claude UUID，与 Claude 允许从不同入口恢复同一历史保持一致。进程正常退出后，注册表消失属于预期清理，不得作为同步故障阻止恢复。stopped、exited、failed 再次打开时通过 `session.restart` 进入 creating，并使用 `claude --resume <uuid>` 恢复最后激活的 Claude 会话。新进程和 Terminal 输出流不复用旧进程，Restart 不恢复已销毁的终端历史画面。
+
+所有状态的 Session 都可以通过 `session.delete` 删除。删除运行中 Session 时必须先停止远端进程；只有 Agent 确认 tmux 和本地记录清理完成后，Control Plane 才删除业务记录。`delete_history=true` 时，Agent 只清理删除时绑定 UUID 对应的项目 JSONL 和共享 history 中的精确匹配记录；之前切换过的其他历史保留，同目录其他 UUID、工作目录和全局配置不得受影响。清理失败时保留双端 Session 记录。Agent 离线时不能删除在线运行体的记录，也不能把 Session 标记成 stopped。
 
 Host 状态与 Session 状态必须分开。
 
@@ -1300,107 +1306,384 @@ API 的具体请求和响应结构应该形成独立文档。
 
 ***
 
-# 13. 前端 UI/UX 设计
+# 13. UI/UX 设计规范
 
-## 13.1 整体设计方向
+## 13.1 核心设计目标
 
-采用 Claude-inspired 风格。
+Remote Claude Code Hub 的 UI/UX 应以 Claude 官网（Claude.ai）和 Claude Desktop 的整体设计风格作为主要参考。
 
-要求：
+**设计目标：让熟悉 Claude 官网和 Claude Desktop 的用户，无需重新学习，就能自然地使用 Remote Claude Code Hub。**
 
-- 简洁。
-- 温暖。
-- 低视觉噪声。
-- 大面积留白。
-- 清晰的内容层级。
-- 适合长时间编程。
-- 兼容桌面和移动设备。
+不要将产品设计成传统的企业后台管理系统。
 
-参考 Claude Web/Desktop 的布局和交互理念，但不复制商标、专有图标或专有视觉资产。
+整体应当更像一个专业的 AI Agent 工作空间，而不是传统服务器运维控制台。
 
-## 13.2 主要页面
+设计关键词：
 
-### Dashboard
+- Minimalist：简约。
+- Warm：温暖。
+- Clean：干净。
+- Spacious：宽松、有呼吸感。
+- Professional：专业。
+- Content-first：内容优先。
+- Consistent：交互一致。
 
-展示：
+## 13.2 视觉风格
 
-- Host 数量。
-- 在线 Host 数量。
-- 活跃 Session 数量。
+### 色彩
+
+以 Claude Code Desktop 官方工作区配色为基准，并保持与 Claude 官网共用的暖色品牌体系一致。
+
+采用以下基础色彩：
+
+| 用途 | 颜色 |
+|---|---|
+| 主背景 | `#FFFFFF` |
+| 侧边栏背景 | `#FBFBF9` |
+| 内容卡片 | `#FFFFFF` |
+| 主要文字 | `#0B0B0B` |
+| 次要文字 | `#52514E` |
+| 弱提示文字 | 小字号文字使用 `#73726C`；`#898781` 仅用于非文字装饰或禁用态 |
+| 边框 | `rgba(0, 0, 0, 0.1)` |
+| 主强调色 | `#D97757` |
+| Hover / 当前选中项背景 | `#EDECE8` |
+
+颜色值是初始设计参考，允许根据整体视觉效果微调。
+
+避免：
+
+- 大面积高饱和蓝色。
+- 传统后台管理系统常见的蓝白配色。
+- 过多彩色渐变。
+- 过多阴影和边框。
+- 不必要的装饰性元素。
+
+状态颜色应保持克制：
+
+- Online：柔和绿色。
+- Offline：灰色。
+- Error：柔和红色。
+- Running：可以使用低饱和绿色或暖色状态提示。
+
+### 字体
+
+优先采用清晰、现代的无衬线字体。
+
+建议：
+
+- 系统 UI：Inter 或系统默认无衬线字体。
+- 中文：优先使用系统中文字体。
+- 代码和终端：JetBrains Mono 或系统等宽字体。
+
+保持字体层级清晰，不要通过过多字号制造视觉噪声。
+
+### 圆角和边框
+
+- 卡片采用适度圆角。
+- 按钮采用柔和圆角。
+- 输入框和弹窗保持统一圆角。
+- 边框使用低对比度暖灰色。
+- 尽量减少厚重阴影。
+
+## 13.3 整体布局
+
+采用 Claude Desktop 类似的布局理念：
+
+- 左侧导航栏。
+- 中间主要工作区域。
+- 需要时展示右侧辅助信息面板。
+- 内容区域保持足够留白。
+- 重要操作放在容易发现的位置。
+
+桌面端建议布局：
+
+```text
++-------------------------------------------------------------+
+| Sidebar       | Main Content                  | Detail Panel |
+|               |                               |              |
+| Logo          | Page Header                   |              |
+|               |                               |              |
+| Dashboard     |                               |              |
+|               |                               |              |
+| Hosts         |       Main Workspace          |  Details     |
+|               |                               |              |
+| Workspaces    |                               |              |
+|               |                               |              |
+| Sessions      |                               |              |
+|               |                               |              |
+| Settings      |                               |              |
++-------------------------------------------------------------+
+```
+
+左侧导航栏应支持收起和展开。
+
+移动端使用抽屉式导航，不要简单压缩桌面端布局。
+
+## 13.4 导航结构
+
+建议采用以下导航：
+
+### Main
+
+- Home
+- Sessions
+- Hosts
+- Workspaces
+
+### Settings
+
+- General
+- Security
+- About
+
+导航文字保持简短。
+
+不要在一级导航中放入过多技术性选项。
+
+Sessions 应作为核心功能入口，具有较高的导航优先级。
+
+## 13.5 页面设计
+
+### Home / Dashboard
+
+不要设计成传统数据大屏。
+
+重点展示用户最近的工作内容：
+
 - 最近使用的 Session。
-- Host 状态概览。
+- 当前运行中的 Session。
+- Host 在线状态。
+- 最近访问的 Workspace。
+- 快速创建 Session。
+
+信息卡片保持简洁，避免大面积 KPI 数字和复杂图表。
 
 ### Hosts
 
-展示：
+采用简洁的列表或卡片布局。
 
-- Host 列表。
-- Host 在线状态。
-- 操作系统。
+每个 Host 展示：
+
+- Host 名称。
+- 主机地址或标识。
+- 在线状态。
+- 操作系统和架构。
 - Agent 版本。
-- 最近心跳。
-- 添加 Host 操作。
+- 最近心跳时间。
+- 活跃 Session 数量。
+
+Host 详情可以通过详情面板或独立页面展示。
+
+避免把 Host 页面设计成复杂的服务器监控大屏。
 
 ### Workspaces
+
+采用文件夹或项目列表的视觉形式。
 
 展示：
 
 - Workspace 名称。
 - 所属 Host。
-- 远端目录。
+- 远端项目目录。
+- 最近使用时间。
 - 验证状态。
-- 创建时间。
+
+提供清晰的添加 Workspace 操作。
 
 ### Sessions
 
-展示：
+这是产品的核心页面之一。
+
+建议采用简洁的 Session 列表。
+
+每个 Session 展示：
 
 - Session 名称。
-- Host。
+- 所属 Host。
 - Workspace。
 - 运行状态。
-- 创建时间。
-- 进入 Terminal。
-- 停止 Session。
+- 最近活动时间。
+
+提供：
+
+- New Session。
+- Open Session。
+- Stop Session。
+- Reconnect。
+
+Session 创建流程应尽量简单，避免一次性展示过多高级配置。
 
 ### Terminal Workspace
 
-建议采用类似开发工具的布局：
+Terminal 是整个产品最重要的工作区域之一。
 
+建议参考 Claude Desktop 的内容区域设计，并结合现代开发工具的布局。
+
+布局：
+
+```text
++-------------------------------------------------------------+
+| Sidebar | Session Name                Host      Status       |
+|         |---------------------------------------------------|
+|         |                                                   |
+|         |                                                   |
+|         |                   Terminal                        |
+|         |                                                   |
+|         |                                                   |
+|         |                                                   |
+|         |---------------------------------------------------|
+|         | Terminal Controls                                 |
++-------------------------------------------------------------+
 ```
-+------------------------------------------------------+
-| Sidebar |             Main Workspace                |
-|         |                                            |
-| Hosts   |  Session Header                            |
-|         |  Host / Workspace / Status                 |
-|         |--------------------------------------------|
-|         |                                            |
-| Sessions|               Terminal                     |
-|         |                                            |
-|         |                                            |
-|         |                                            |
-|         |--------------------------------------------|
-|         | Terminal Input                             |
-+------------------------------------------------------+
-```
 
-使用 xterm.js。
+要求：
 
-终端区域应尽可能占据主要内容空间。
+- 终端占据主要内容区域。
+- 使用 xterm.js。
+- 终端背景与整体主题协调。
+- 保留足够的终端显示空间。
+- 顶部显示 Session 名称和状态。
+- 提供重新连接和停止 Session 操作。
+- 支持全屏模式。
+- 支持终端尺寸调整。
+- 支持明暗主题适配。
 
-### Chat
+不要给终端增加过多无关的装饰。
 
-如果结构化 Chat 能力通过验证，再实现独立 Chat UI。
+### Agent Chat
 
-## 13.3 响应式设计
+如果结构化 Chat 能力经过验证，应尽量采用 Claude.ai 类似的对话布局。
 
-桌面端优先，但需要兼容：
+要求：
+
+- 对话内容区域居中。
+- 消息间距舒适。
+- 用户消息与 Assistant 消息区分清晰。
+- 工具调用可以折叠展示。
+- 工具执行过程可以展示状态。
+- 支持 Markdown。
+- 支持代码块和代码高亮。
+- 输入区域固定在底部附近。
+- 支持停止生成等必要操作。
+
+Chat 和 Terminal 可以作为 Session 的不同交互视图，但必须共享同一个 Session 身份和生命周期。
+
+如果 V1 尚未实现可靠的结构化 Chat，则优先显示 Terminal，不要用普通文本模拟 Agent 消息。
+
+## 13.6 交互规范
+
+### 按钮
+
+- 主要操作使用暖色强调。
+- 次要操作使用中性样式。
+- 危险操作使用克制的红色。
+- 按钮文字应明确表达动作。
+
+### 弹窗
+
+- 创建 Session 使用简洁弹窗或侧边面板。
+- 删除和停止操作需要二次确认。
+- 删除确认默认勾选“同时删除 Claude 历史”，明确提示该操作不可恢复；用户可取消勾选以仅删除 Hub Session。
+- 不要为简单操作设计复杂多步骤流程。
+
+### Loading
+
+- 使用轻量加载动画。
+- 操作过程中明确展示状态。
+- 避免整页无意义闪烁。
+
+### Empty State
+
+没有 Host、Workspace 或 Session 时，应展示清晰的空状态和下一步操作入口。
+
+### Toast
+
+用于显示：
+
+- 创建成功。
+- 操作失败。
+- Host 连接状态变化。
+- Session 状态变化。
+
+错误提示应说明原因，不能只显示操作失败。
+
+## 13.7 响应式设计
+
+桌面端优先。
+
+同时适配：
 
 - Desktop。
 - Tablet。
 - Mobile。
 
-移动端需要重新设计侧边栏和终端操作区域，不能简单缩小桌面 UI。
+桌面端采用固定导航栏和主要内容区域。
+
+移动端：
+
+- 左侧导航改为抽屉。
+- Session 列表适配窄屏。
+- Terminal 保留横向空间。
+- 操作按钮适当增大点击区域。
+- 避免弹窗超出屏幕。
+
+## 13.8 主题支持
+
+V1 至少支持：
+
+- Light Theme。
+- Dark Theme。
+
+默认使用 Light Theme。
+
+Dark Theme 需要针对 Terminal 单独优化，确保终端文字和 ANSI 颜色可读。
+
+用户主题偏好应持久化保存。
+
+## 13.9 前端组件规范
+
+尽量建立统一组件库：
+
+```text
+frontend/src/components/
+├── ui/
+│   ├── Button.tsx
+│   ├── Input.tsx
+│   ├── Dialog.tsx
+│   ├── Dropdown.tsx
+│   ├── Badge.tsx
+│   ├── Avatar.tsx
+│   ├── Tooltip.tsx
+│   └── Toast.tsx
+├── layout/
+│   ├── AppLayout.tsx
+│   ├── Sidebar.tsx
+│   ├── Header.tsx
+│   └── MainContent.tsx
+├── terminal/
+│   ├── TerminalView.tsx
+│   └── TerminalToolbar.tsx
+└── common/
+```
+
+不要在每个页面中重复实现相同的按钮、弹窗、输入框和状态展示。
+
+## 13.10 UI 实现要求
+
+Claude Code 实施时必须遵循：
+
+1. 先建立 Design System，再开发具体页面。
+2. 先完成整体布局，再逐步实现页面。
+3. 所有页面保持一致的色彩、字体、圆角和间距。
+4. 不允许直接套用传统 Admin Dashboard 模板。
+5. 不允许使用大量渐变色和高饱和色。
+6. 不允许为了填充页面而增加没有业务意义的卡片。
+7. 优先使用简洁列表、留白和层级组织信息。
+8. Terminal 页面优先保证实际使用体验。
+9. 所有交互元素必须具有真实功能，不能只有视觉效果。
+10. 使用组件化方式实现，避免页面代码过度耦合。
+
+**最终验收标准：整个产品应该让用户感觉是在使用一个现代化的 Claude 风格 AI 工作空间，而不是传统的服务器后台管理系统。**
 
 ***
 

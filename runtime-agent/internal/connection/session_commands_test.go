@@ -28,14 +28,34 @@ func TestConnectionHelperProcess(t *testing.T) {
 	}
 }
 
+type connectionSessionRegistry struct {
+	store     *session.Store
+	processes *process.Manager
+}
+
+func (r *connectionSessionRegistry) ActiveSession(processID int, _ string) (string, error) {
+	sessions, err := r.store.List()
+	if err != nil {
+		return "", err
+	}
+	for _, current := range sessions {
+		if current.ProcessID != nil && *current.ProcessID == processID {
+			return current.ClaudeSessionID, nil
+		}
+	}
+	return "", fmt.Errorf("no test registry entry for process %d", processID)
+}
+
 func TestWebSocketManagerExecutesSessionCommands(t *testing.T) {
 	database, err := storage.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	processes := process.NewManager(os.Args[0], []string{"-test.run=TestConnectionHelperProcess"}, []string{"REMOTE_CLAUDE_CONNECTION_HELPER=1"})
+	processes := process.NewManager(os.Args[0], []string{"-test.run=TestConnectionHelperProcess", "--"}, []string{"REMOTE_CLAUDE_CONNECTION_HELPER=1"})
 	sessions := session.NewManager(session.NewStore(database), processes, "claude", 5)
+	registry := &connectionSessionRegistry{store: session.NewStore(database), processes: processes}
+	sessions.SetSessionRegistry(registry)
 	commandErrors := make(chan error, 1)
 	server := httptest.NewServer(sessionCommandServer(t, commandErrors))
 	defer server.Close()
@@ -114,7 +134,24 @@ func runSessionCommandFlow(conn *gorilla.Conn, workingDirectory string) error {
 	if err := conn.WriteJSON(stop); err != nil {
 		return err
 	}
-	return expectSessionMessage(conn, "session.stopped", "req-stop")
+	if err := expectSessionMessage(conn, "session.stopped", "req-stop"); err != nil {
+		return err
+	}
+	restart, _ := newEnvelope("session.restart", "req-restart", session.StopPayload{SessionID: "session-test"})
+	if err := conn.WriteJSON(restart); err != nil {
+		return err
+	}
+	if err := expectSessionMessage(conn, "session.restart.accepted", "req-restart"); err != nil {
+		return err
+	}
+	if err := expectSessionMessage(conn, "session.started", ""); err != nil {
+		return err
+	}
+	deleteCommand, _ := newEnvelope("session.delete", "req-delete", session.DeletePayload{SessionID: "session-test"})
+	if err := conn.WriteJSON(deleteCommand); err != nil {
+		return err
+	}
+	return expectSessionMessage(conn, "session.deleted", "req-delete")
 }
 
 func expectSessionMessage(conn *gorilla.Conn, expectedType, expectedRequestID string) error {

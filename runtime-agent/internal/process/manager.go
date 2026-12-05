@@ -10,6 +10,7 @@ import (
 )
 
 var ErrNotFound = errors.New("process not found")
+var ErrUnsupported = errors.New("process manager unsupported on this platform")
 
 type Process struct {
 	PID    int
@@ -47,14 +48,17 @@ func NewManager(command string, args, environment []string) *Manager {
 	}
 }
 
-func (m *Manager) Start(sessionID, workingDirectory string) (*Process, error) {
+func (m *Manager) Start(sessionID, workingDirectory string, extraArgs []string) (*Process, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing, ok := m.processes[sessionID]; ok {
 		return existing, nil
 	}
 
-	cmd := exec.Command(m.command, m.args...)
+	args := make([]string, 0, len(m.args)+len(extraArgs))
+	args = append(args, m.args...)
+	args = append(args, extraArgs...)
+	cmd := exec.Command(m.command, args...)
 	cmd.Dir = workingDirectory
 	cmd.Env = append(os.Environ(), m.environment...)
 	if err := cmd.Start(); err != nil {
@@ -104,4 +108,8 @@ func (m *Manager) Get(sessionID string) (*Process, bool) {
 	defer m.mu.Unlock()
 	started, ok := m.processes[sessionID]
 	return started, ok
+}
+
+func (m *Manager) Attach(sessionID string) (*Process, error) {
+	return nil, ErrNotFound
 }

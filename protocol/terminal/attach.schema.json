@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "terminal/attach.schema.json",
+  "title": "Terminal Attach",
+  "allOf": [{ "$ref": "../common/envelope.schema.json" }],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": { "const": "terminal.attach" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "after_sequence", "cols", "rows"],
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "after_sequence": { "type": "integer", "minimum": 0 },
+        "cols": { "type": "integer", "minimum": 1, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "token": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

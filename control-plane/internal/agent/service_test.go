@@ -67,6 +67,10 @@ func TestServiceRegistersAndHandlesHeartbeat(t *testing.T) {
 	}
 	assertErrorCode(t, response, "INVALID_MESSAGE")
 
+	asyncError, _ := newEnvelope("error", "req-resize", errorPayload{Code: "TERMINAL_UNAVAILABLE", Message: "resize failed", Retryable: true})
+	if err := conn.WriteJSON(asyncError); err != nil {
+		t.Fatal(err)
+	}
 	heartbeat, _ := newEnvelope("agent.heartbeat", "", heartbeatPayload{AgentID: "agent-test"})
 	if err := conn.WriteJSON(heartbeat); err != nil {
 		t.Fatal(err)

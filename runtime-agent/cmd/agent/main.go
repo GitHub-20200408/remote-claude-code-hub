@@ -15,9 +15,11 @@ import (
 	"github.com/remote-claude-code-hub/runtime-agent/internal/agent"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/config"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/connection"
+	"github.com/remote-claude-code-hub/runtime-agent/internal/history"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/process"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/session"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/storage"
+	"github.com/remote-claude-code-hub/runtime-agent/internal/terminal"
 	"github.com/remote-claude-code-hub/runtime-agent/pkg/logger"
 )
 
@@ -45,8 +47,17 @@ func run(configPath string) error {
 		return err
 	}
 	defer database.Close()
-	processManager := process.NewManager(cfg.Session.Command, cfg.Session.Args, environmentList(cfg.Session.Environment))
+	tmuxSocket := "rcch-" + cfg.Agent.ID
+	processManager := process.NewTmuxManager(cfg.Session.Command, cfg.Session.Args, environmentList(cfg.Session.Environment), tmuxSocket)
+	terminalManager := terminal.NewManager(tmuxSocket)
+	historyRoot, err := claudeConfigDirectory(cfg.Session.Environment)
+	if err != nil {
+		return err
+	}
 	sessionManager := session.NewManager(session.NewStore(database), processManager, "claude", cfg.Session.MaxSessions)
+	sessionManager.SetTerminalManager(terminalManager)
+	sessionManager.SetHistoryCleaner(history.NewCleaner(historyRoot))
+	sessionManager.SetSessionRegistry(history.NewSessionRegistry(historyRoot))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -63,10 +74,11 @@ func run(configPath string) error {
 		}
 		webSocketManager := connection.NewWebSocketManager(connection.Config{
 			URL: cfg.ControlPlane.URL, Token: token, AgentID: cfg.Agent.ID, AgentVersion: "0.1.0",
-			Hostname: hostname, OS: stdruntime.GOOS, Architecture: stdruntime.GOARCH, Capabilities: []string{"session"},
+			Hostname: hostname, OS: stdruntime.GOOS, Architecture: stdruntime.GOARCH, Capabilities: []string{"session", "terminal"},
 		}, log)
 		webSocketManager.SetSessionManager(sessionManager)
 		sessionManager.SetEventSink(webSocketManager)
+		sessionManager.SetTerminalEventSink(webSocketManager)
 		connectionManager = webSocketManager
 	} else {
 		log.Warn("control plane URL is not configured; agent remains idle")
@@ -77,6 +89,30 @@ func run(configPath string) error {
 		return fmt.Errorf("run agent lifecycle: %w", err)
 	}
 	return lifecycle.Close()
+}
+
+func claudeConfigDirectory(environment map[string]string) (string, error) {
+	if configDir := environment["CLAUDE_CONFIG_DIR"]; configDir != "" {
+		if !filepath.IsAbs(configDir) {
+			return "", fmt.Errorf("session.environment CLAUDE_CONFIG_DIR must be an absolute path")
+		}
+		return configDir, nil
+	}
+	home := environment["HOME"]
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve home directory for Claude history: %w", err)
+		}
+	}
+	if home == "" {
+		return "", fmt.Errorf("home directory for Claude history is empty")
+	}
+	if !filepath.IsAbs(home) {
+		return "", fmt.Errorf("HOME for Claude history must be an absolute path")
+	}
+	return filepath.Join(home, ".claude"), nil
 }
 
 func environmentList(environment map[string]string) []string {

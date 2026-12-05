@@ -8,7 +8,7 @@ import (
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
 )
 
-func NewRouter(hosts *host.Manager, sessions *session.Manager, agentHandler http.Handler) http.Handler {
+func NewRouter(hosts *host.Manager, sessions *session.Manager, agentHandler, terminalHandler http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	health := handler.Health("control-plane")
 	hostHandler := handler.NewHostHandler(hosts)
@@ -21,6 +21,11 @@ func NewRouter(hosts *host.Manager, sessions *session.Manager, agentHandler http
 	mux.HandleFunc("POST /api/v1/sessions", sessionHandler.Create)
 	mux.HandleFunc("GET /api/v1/sessions/{session_id}", sessionHandler.Get)
 	mux.HandleFunc("POST /api/v1/sessions/{session_id}/stop", sessionHandler.Stop)
+	mux.HandleFunc("POST /api/v1/sessions/{session_id}/restart", sessionHandler.Restart)
+	mux.HandleFunc("DELETE /api/v1/sessions/{session_id}", sessionHandler.Delete)
 	mux.Handle("/ws/agent", agentHandler)
+	if terminalHandler != nil {
+		mux.Handle("/ws/terminal", terminalHandler)
+	}
 	return mux
 }

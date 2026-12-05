@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -27,7 +28,8 @@ type AgentConfig struct {
 }
 
 type ControlPlaneConfig struct {
-	URL string `yaml:"url"`
+	URL           string `yaml:"url"`
+	AllowInsecure bool   `yaml:"allow_insecure"`
 }
 
 type SecurityConfig struct {
@@ -88,6 +90,15 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+func reservedSessionArg(arg string) bool {
+	for _, option := range []string{"--session-id", "--resume", "--continue", "--fork-session", "-c", "-r"} {
+		if arg == option || strings.HasPrefix(arg, option+"=") {
+			return true
+		}
+	}
+	return false
+}
+
 func (c Config) Validate() error {
 	if c.Agent.ID == "" {
 		return fmt.Errorf("agent.id is required")
@@ -97,8 +108,9 @@ func (c Config) Validate() error {
 	}
 	if c.ControlPlane.URL != "" {
 		parsed, err := url.Parse(c.ControlPlane.URL)
-		if err != nil || parsed.Scheme != "wss" || parsed.Host == "" {
-			return fmt.Errorf("control_plane.url must be an absolute wss URL")
+		validScheme := parsed != nil && (parsed.Scheme == "wss" || (c.ControlPlane.AllowInsecure && parsed.Scheme == "ws"))
+		if err != nil || !validScheme || parsed.Host == "" {
+			return fmt.Errorf("control_plane.url must be an absolute wss URL, or ws with explicit allow_insecure")
 		}
 		if c.Security.TokenFile == "" {
 			return fmt.Errorf("security.token_file is required when control_plane.url is configured")
@@ -112,6 +124,11 @@ func (c Config) Validate() error {
 	}
 	if c.Session.Command == "" {
 		return fmt.Errorf("session.command is required")
+	}
+	for _, arg := range c.Session.Args {
+		if reservedSessionArg(arg) {
+			return fmt.Errorf("session.args contains reserved Claude session option %q", arg)
+		}
 	}
 	switch c.Log.Level {
 	case "debug", "info", "warn", "error":

@@ -3,6 +3,8 @@ CREATE TABLE sessions (
     workspace_id TEXT,
     state TEXT NOT NULL,
     working_directory TEXT NOT NULL,
+    claude_session_id TEXT NOT NULL,
+    claude_sync_error TEXT NOT NULL DEFAULT '',
     process_id INTEGER,
     exit_code INTEGER,
     created_at TEXT NOT NULL,

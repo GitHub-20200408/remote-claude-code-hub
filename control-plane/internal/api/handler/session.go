@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
 )
@@ -55,6 +56,32 @@ func (h *SessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeSessionResponse(w, http.StatusAccepted, created)
+}
+
+func (h *SessionHandler) Restart(w http.ResponseWriter, r *http.Request) {
+	restarted, err := h.sessions.Restart(r.Context(), r.Header.Get("Idempotency-Key"), r.PathValue("session_id"))
+	if err != nil {
+		writeSessionError(w, err)
+		return
+	}
+	writeSessionResponse(w, http.StatusOK, restarted)
+}
+
+func (h *SessionHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	deleteHistory := false
+	if raw := r.URL.Query().Get("delete_history"); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeSessionResponse(w, http.StatusBadRequest, map[string]string{"error": "INVALID_REQUEST", "message": "delete_history must be a boolean"})
+			return
+		}
+		deleteHistory = parsed
+	}
+	if err := h.sessions.Delete(r.Context(), r.Header.Get("Idempotency-Key"), r.PathValue("session_id"), deleteHistory); err != nil {
+		writeSessionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *SessionHandler) Stop(w http.ResponseWriter, r *http.Request) {

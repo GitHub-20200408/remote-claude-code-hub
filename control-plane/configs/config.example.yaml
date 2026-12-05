@@ -6,6 +6,9 @@ server:
 agent_auth:
   token_file: "./data/control-plane-agent-token"
 
+browser_auth:
+  token_file: "./data/control-plane-browser-token"
+
 storage:
   path: "./data/control-plane.db"
 

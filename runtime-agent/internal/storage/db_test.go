@@ -3,6 +3,8 @@ package storage
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/remote-claude-code-hub/runtime-agent/internal/session"
 )
 
 func TestOpenPersistsSchema(t *testing.T) {
@@ -26,6 +28,21 @@ func TestOpenPersistsSchema(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("migration count = %d, want 1", count)
 	}
+	var notNull int
+	if err := db.QueryRow(`SELECT "notnull" FROM pragma_table_info('sessions') WHERE name = 'claude_session_id'`).Scan(&notNull); err != nil {
+		t.Fatal(err)
+	}
+	if notNull != 1 {
+		t.Fatal("claude_session_id is not NOT NULL")
+	}
+	insert := `INSERT INTO sessions (id, state, working_directory, claude_session_id, created_at, updated_at)
+		VALUES (?, 'stopped', '/tmp', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
+	if _, err := db.Exec(insert, "schema-1", "11111111-1111-4111-8111-111111111111"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(insert, "schema-2", "11111111-1111-4111-8111-111111111111"); err != nil {
+		t.Fatalf("shared Claude session UUID was rejected: %v", err)
+	}
 }
 
 func TestOpenMarksActiveSessionsUnknown(t *testing.T) {
@@ -34,8 +51,8 @@ func TestOpenMarksActiveSessionsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO sessions (id, state, working_directory, created_at, updated_at)
-		VALUES ('session-1', 'running', '/tmp', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO sessions (id, state, working_directory, claude_session_id, created_at, updated_at)
+		VALUES ('session-1', 'running', '/tmp', '11111111-1111-4111-8111-111111111111', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -52,6 +69,10 @@ func TestOpenMarksActiveSessionsUnknown(t *testing.T) {
 	}
 	if state != "unknown" {
 		t.Fatalf("state = %s, want unknown", state)
+	}
+	sessions, err := session.NewStore(db).List()
+	if err != nil || len(sessions) != 1 || sessions[0].State != session.StateUnknown {
+		t.Fatalf("restarted session list = %+v, %v", sessions, err)
 	}
 	var commandTable string
 	if err := db.QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'command_records'").Scan(&commandTable); err != nil {

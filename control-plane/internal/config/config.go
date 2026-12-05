@@ -13,13 +13,18 @@ import (
 )
 
 type Config struct {
-	Server    ServerConfig    `yaml:"server"`
-	AgentAuth AgentAuthConfig `yaml:"agent_auth"`
-	Storage   StorageConfig   `yaml:"storage"`
-	Log       LogConfig       `yaml:"log"`
+	Server      ServerConfig      `yaml:"server"`
+	AgentAuth   AgentAuthConfig   `yaml:"agent_auth"`
+	BrowserAuth BrowserAuthConfig `yaml:"browser_auth"`
+	Storage     StorageConfig     `yaml:"storage"`
+	Log         LogConfig         `yaml:"log"`
 }
 
 type AgentAuthConfig struct {
+	TokenFile string `yaml:"token_file"`
+}
+
+type BrowserAuthConfig struct {
 	TokenFile string `yaml:"token_file"`
 }
 

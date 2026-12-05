@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
@@ -10,11 +11,16 @@ import (
 )
 
 type fakeGateway struct {
-	calls int
+	calls      int
+	agentIDs   []string
+	requestIDs []string
+	closed     []string
 }
 
-func (g *fakeGateway) SendCommand(_ context.Context, _, messageType, _ string, payload any) (json.RawMessage, error) {
+func (g *fakeGateway) SendCommand(_ context.Context, requestID, agentID, messageType, _ string, payload any) (json.RawMessage, error) {
 	g.calls++
+	g.agentIDs = append(g.agentIDs, agentID)
+	g.requestIDs = append(g.requestIDs, requestID)
 	switch messageType {
 	case "session.create":
 		request := payload.(createPayload)
@@ -22,6 +28,12 @@ func (g *fakeGateway) SendCommand(_ context.Context, _, messageType, _ string, p
 	case "session.stop":
 		request := payload.(map[string]string)
 		return json.Marshal(stoppedEvent{SessionID: request["session_id"]})
+	case "session.restart":
+		request := payload.(map[string]string)
+		return json.Marshal(createAccepted{SessionID: request["session_id"], Accepted: true})
+	case "session.delete":
+		request := payload.(deletePayload)
+		return json.Marshal(deletedResult{SessionID: request.SessionID, Deleted: true, HistoryDeleted: request.DeleteHistory})
 	default:
 		return nil, nil
 	}
@@ -54,6 +66,90 @@ func TestManagerCreateStopAndHTTPIdempotency(t *testing.T) {
 	stopped, err := manager.Stop(context.Background(), "stop-1", created.ID)
 	if err != nil || stopped.State != StateStopped {
 		t.Fatalf("Stop() = %+v, %v", stopped, err)
+	}
+	if len(gateway.agentIDs) != 2 || gateway.agentIDs[1] != "agent-test" {
+		t.Fatalf("stop command agent IDs = %v", gateway.agentIDs)
+	}
+}
+
+func (g *fakeGateway) CloseSession(sessionID, _, _ string) {
+	g.closed = append(g.closed, sessionID)
+}
+
+func TestManagerRestartAndDelete(t *testing.T) {
+	manager, gateway := newTestManager(t)
+	manager.SetTerminalGateway(gateway)
+	created, err := manager.Create(context.Background(), "request-1", CreateRequest{HostID: "agent-test", Name: "Demo", WorkingDirectory: "/data/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, ProcessID: 1234})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Stop(context.Background(), "stop-1", created.ID); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := manager.Restart(context.Background(), "restart-1", created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.State != StateCreating || restarted.ProcessID != nil || restarted.ExitCode != nil || restarted.ExitedAt != nil {
+		t.Fatalf("restart did not reset process fields: %+v", restarted)
+	}
+	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, ProcessID: 5678})); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := manager.Restart(context.Background(), "restart-1", created.ID)
+	if err != nil || replayed.ProcessID == nil || *replayed.ProcessID != 5678 || len(gateway.closed) != 1 {
+		t.Fatalf("restart replay = %+v, %v, closes = %v", replayed, err, gateway.closed)
+	}
+	if err := manager.Delete(context.Background(), "delete-1", created.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Get(created.ID); err == nil {
+		t.Fatal("deleted session still exists")
+	}
+	calls := gateway.calls
+	if err := manager.Delete(context.Background(), "delete-1", created.ID, true); err != nil || gateway.calls != calls {
+		t.Fatalf("idempotent delete = %v, calls %d -> %d", err, calls, gateway.calls)
+	}
+	if len(gateway.closed) != 2 || gateway.closed[0] != created.ID || gateway.closed[1] != created.ID {
+		t.Fatalf("terminal close calls = %v", gateway.closed)
+	}
+	if len(gateway.requestIDs) != 5 || gateway.requestIDs[0] != "request-1" || gateway.requestIDs[1] != "stop-1" || gateway.requestIDs[2] != "restart-1" || gateway.requestIDs[3] != "restart-1" || gateway.requestIDs[4] != "delete-1" {
+		t.Fatalf("command request IDs = %v", gateway.requestIDs)
+	}
+}
+
+func TestManagerRejectsRunningRestartAndOfflineDelete(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hosts := host.NewManager(db)
+	connectionID, err := hosts.Register(host.Registration{AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(NewStore(db), hosts)
+	manager.SetGateway(&fakeGateway{})
+	created, err := manager.Create(context.Background(), "request-1", CreateRequest{HostID: "agent-test", Name: "Demo", WorkingDirectory: "/data/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apiErr *APIError
+	if _, err := manager.Restart(context.Background(), "restart-1", created.ID); !errors.As(err, &apiErr) || apiErr.Code != "SESSION_NOT_RESTARTABLE" {
+		t.Fatalf("running restart error = %v", err)
+	}
+	if err := hosts.Offline("agent-test", connectionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Delete(context.Background(), "delete-1", created.ID, true); !errors.As(err, &apiErr) || apiErr.Code != "HOST_OFFLINE" {
+		t.Fatalf("offline delete error = %v", err)
+	}
+	if _, err := manager.Get(created.ID); err != nil {
+		t.Fatalf("offline delete removed the record: %v", err)
 	}
 }
 

@@ -23,9 +23,17 @@ const schemaPaths = [
   'session/started.schema.json',
   'session/stop.schema.json',
   'session/stopped.schema.json',
+  'session/restart.schema.json',
+  'session/restart-accepted.schema.json',
+  'session/delete.schema.json',
+  'session/deleted.schema.json',
   'session/exited.schema.json',
   'session/list.schema.json',
   'session/list-result.schema.json',
+  'terminal/attach.schema.json',
+  'terminal/attached.schema.json',
+  'terminal/resize.schema.json',
+  'terminal/detach.schema.json',
 ]
 const schemas = await Promise.all(schemaPaths.map(readJSON))
 const ajv = new Ajv2020({ allErrors: true, strict: true })
@@ -44,9 +52,17 @@ const validCases = [
   ['session/started.schema.json', 'examples/session-started.json'],
   ['session/stop.schema.json', 'examples/session-stop.json'],
   ['session/stopped.schema.json', 'examples/session-stopped.json'],
+  ['session/restart.schema.json', 'examples/session-restart.json'],
+  ['session/restart-accepted.schema.json', 'examples/session-restart-accepted.json'],
+  ['session/delete.schema.json', 'examples/session-delete.json'],
+  ['session/deleted.schema.json', 'examples/session-deleted.json'],
   ['session/exited.schema.json', 'examples/session-exited.json'],
   ['session/list.schema.json', 'examples/session-list.json'],
   ['session/list-result.schema.json', 'examples/session-list-result.json'],
+  ['terminal/attach.schema.json', 'examples/terminal-attach.json'],
+  ['terminal/attached.schema.json', 'examples/terminal-attached.json'],
+  ['terminal/resize.schema.json', 'examples/terminal-resize.json'],
+  ['terminal/detach.schema.json', 'examples/terminal-detach.json'],
 ]
 for (const [schemaPath, examplePath] of validCases) {
   const validate = ajv.getSchema(schemaPath)
@@ -61,6 +77,7 @@ const invalidCases = [
   ['agent/heartbeat.schema.json', 'tests/invalid/agent-heartbeat-negative-sessions.json'],
   ['agent/registered.schema.json', 'tests/invalid/agent-registered-not-accepted.json'],
   ['session/create.schema.json', 'tests/invalid/session-create-arbitrary-command.json'],
+  ['terminal/resize.schema.json', 'tests/invalid/terminal-resize-zero.json'],
 ]
 for (const [schemaPath, fixturePath] of invalidCases) {
   const validate = ajv.getSchema(schemaPath)

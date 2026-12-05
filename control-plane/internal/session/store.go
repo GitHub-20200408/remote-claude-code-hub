@@ -62,6 +62,17 @@ func (s *Store) UpdateState(id string, state State, processID, exitCode *int) er
 	return nil
 }
 
+func (s *Store) ResetForStart(id string) error {
+	_, err := s.db.Exec(`UPDATE sessions SET state = 'creating', process_id = NULL, exit_code = NULL,
+		updated_at = ?, exited_at = NULL WHERE id = ?`, formatTime(time.Now().UTC()), id)
+	return err
+}
+
+func (s *Store) Delete(id string) error {
+	_, err := s.db.Exec("DELETE FROM sessions WHERE id = ?", id)
+	return err
+}
+
 func (s *Store) UpdateAgentState(hostID, id string, state State, processID, exitCode *int) error {
 	var exitedAt any
 	if state == StateStopped || state == StateExited || state == StateFailed {

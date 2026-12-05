@@ -16,7 +16,7 @@ func TestHostRoutesExposeAgentStatus(t *testing.T) {
 	if _, err := hosts.Register(host.Registration{AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64"}); err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(hosts, session.NewManager(session.NewStore(db), hosts), http.NotFoundHandler())
+	router := NewRouter(hosts, session.NewManager(session.NewStore(db), hosts), http.NotFoundHandler(), nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/hosts/agent-test", nil))
 	if recorder.Code != http.StatusOK {

@@ -17,6 +17,7 @@ import (
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
 	"github.com/remote-claude-code-hub/control-plane/internal/storage/sqlite"
+	"github.com/remote-claude-code-hub/control-plane/internal/terminal"
 	"github.com/remote-claude-code-hub/control-plane/pkg/logger"
 )
 
@@ -49,6 +50,13 @@ func run(configPath string) error {
 	if token == "" {
 		log.Warn("agent authentication is not configured")
 	}
+	browserToken, err := config.LoadToken(cfg.BrowserAuth.TokenFile)
+	if err != nil {
+		return err
+	}
+	if browserToken == "" {
+		log.Warn("browser terminal authentication is not configured")
+	}
 	database, err := sqlite.Open(cfg.Storage.Path)
 	if err != nil {
 		return err
@@ -58,10 +66,13 @@ func run(configPath string) error {
 	sessions := session.NewManager(session.NewStore(database), hosts)
 	agentService := agent.NewService(log, hosts, token, sessions)
 	sessions.SetGateway(agentService)
+	terminalGateway := terminal.NewGateway(sessions, agentService, browserToken)
+	sessions.SetTerminalGateway(terminalGateway)
+	agentService.SetTerminalHandler(terminalGateway)
 
 	server := &http.Server{
 		Addr:              cfg.Server.Address,
-		Handler:           api.NewRouter(hosts, sessions, agentService),
+		Handler:           api.NewRouter(hosts, sessions, agentService, terminalGateway),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout(),
 	}
 	serverErrors := make(chan error, 1)

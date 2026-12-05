@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	gorilla "github.com/gorilla/websocket"
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
 	transport "github.com/remote-claude-code-hub/control-plane/internal/websocket"
@@ -22,6 +23,15 @@ type commandResult struct {
 	payload     json.RawMessage
 	err         error
 }
+
+type CommandError struct {
+	Code      string
+	Message   string
+	Retryable bool
+}
+
+func (e *CommandError) Error() string     { return e.Message }
+func (e *CommandError) ErrorCode() string { return e.Code }
 
 type peer struct {
 	conn *transport.Connection
@@ -48,7 +58,7 @@ func (p *peer) deliver(message envelope) bool {
 		if err := json.Unmarshal(message.Payload, &payload); err != nil {
 			result.err = fmt.Errorf("invalid agent error response")
 		} else {
-			result.err = fmt.Errorf("agent error %s: %s", payload.Code, payload.Message)
+			result.err = &CommandError{Code: payload.Code, Message: payload.Message, Retryable: payload.Retryable}
 		}
 	}
 	response <- result
@@ -64,6 +74,11 @@ func (p *peer) failAll(err error) {
 	}
 }
 
+type TerminalHandler interface {
+	HandleAgentTerminal(agentID string, data []byte) error
+	AgentDisconnected(agentID string)
+}
+
 type Service struct {
 	logger              *slog.Logger
 	hosts               *host.Manager
@@ -72,6 +87,7 @@ type Service struct {
 	heartbeatInterval   time.Duration
 	heartbeatTimeout    time.Duration
 	registrationTimeout time.Duration
+	terminalHandler     TerminalHandler
 
 	mu          sync.Mutex
 	connections map[string]*peer
@@ -104,7 +120,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handle(conn)
 }
 
-func (s *Service) SendCommand(ctx context.Context, agentID, messageType, responseType string, payload any) (json.RawMessage, error) {
+func (s *Service) SetTerminalHandler(handler TerminalHandler) {
+	s.terminalHandler = handler
+}
+
+func (s *Service) SendCommand(ctx context.Context, requestID, agentID, messageType, responseType string, payload any) (json.RawMessage, error) {
 	s.mu.Lock()
 	current := s.connections[agentID]
 	s.mu.Unlock()
@@ -112,7 +132,10 @@ func (s *Service) SendCommand(ctx context.Context, agentID, messageType, respons
 		return nil, fmt.Errorf("agent is not connected")
 	}
 	message, _ := newEnvelope(messageType, "", payload)
-	message.RequestID = newRequestID()
+	message.RequestID = requestID
+	if message.RequestID == "" {
+		message.RequestID = newRequestID()
+	}
 
 	response := make(chan commandResult, 1)
 	current.mu.Lock()
@@ -138,6 +161,30 @@ func (s *Service) SendCommand(ctx context.Context, agentID, messageType, respons
 		}
 		return result.payload, nil
 	}
+}
+
+func (s *Service) SendEvent(agentID, messageType string, payload any) error {
+	s.mu.Lock()
+	current := s.connections[agentID]
+	s.mu.Unlock()
+	if current == nil {
+		return fmt.Errorf("agent is not connected")
+	}
+	message, err := newEnvelope(messageType, "", payload)
+	if err != nil {
+		return err
+	}
+	return current.conn.WriteJSON(time.Now().Add(5*time.Second), message)
+}
+
+func (s *Service) SendBinary(agentID string, data []byte) error {
+	s.mu.Lock()
+	current := s.connections[agentID]
+	s.mu.Unlock()
+	if current == nil {
+		return fmt.Errorf("agent is not connected")
+	}
+	return current.conn.WriteBinary(time.Now().Add(5*time.Second), data)
 }
 
 func (s *Service) authenticated(r *http.Request) bool {
@@ -192,6 +239,9 @@ func (s *Service) handle(conn *transport.Connection) {
 		}
 		s.mu.Unlock()
 		current.failAll(fmt.Errorf("agent disconnected"))
+		if s.terminalHandler != nil {
+			s.terminalHandler.AgentDisconnected(registration.AgentID)
+		}
 		if err := s.hosts.Offline(registration.AgentID, connectionID); err != nil {
 			s.logger.Warn("mark host offline failed", "agent_id", registration.AgentID, "error", err)
 		}
@@ -206,9 +256,26 @@ func (s *Service) handle(conn *transport.Connection) {
 	s.logger.Info("agent registered", "agent_id", registration.AgentID, "hostname", registration.Hostname)
 
 	for {
-		message = envelope{}
-		if err := conn.ReadJSON(time.Now().Add(s.heartbeatTimeout), &message); err != nil {
+		messageType, data, err := conn.ReadMessage(time.Now().Add(s.heartbeatTimeout))
+		if err != nil {
 			return
+		}
+		if messageType == gorilla.BinaryMessage {
+			if s.terminalHandler == nil {
+				continue
+			}
+			if err := s.terminalHandler.HandleAgentTerminal(registration.AgentID, data); err != nil {
+				s.logger.Warn("handle agent terminal frame failed", "error", err)
+			}
+			continue
+		}
+		if messageType != gorilla.TextMessage {
+			continue
+		}
+		message = envelope{}
+		if err := json.Unmarshal(data, &message); err != nil {
+			s.writeError(conn, "", "INVALID_MESSAGE", "invalid JSON message", false)
+			continue
 		}
 		if code, err := validateEnvelope(message); err != nil {
 			s.writeError(conn, message.RequestID, code, err.Error(), code != "PROTOCOL_VERSION_UNSUPPORTED")
@@ -218,6 +285,10 @@ func (s *Service) handle(conn *transport.Connection) {
 			continue
 		}
 		if current.deliver(message) {
+			continue
+		}
+		if message.Type == "error" {
+			s.logger.Warn("ignoring unmatched agent error", "request_id", message.RequestID)
 			continue
 		}
 		if message.Type == "agent.heartbeat" {

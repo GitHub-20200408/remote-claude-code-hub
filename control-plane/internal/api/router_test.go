@@ -50,7 +50,7 @@ func newTestRouter(t *testing.T) http.Handler {
 	t.Cleanup(func() { db.Close() })
 	hosts := host.NewManager(db)
 	sessions := session.NewManager(session.NewStore(db), hosts)
-	return NewRouter(hosts, sessions, http.NotFoundHandler())
+	return NewRouter(hosts, sessions, http.NotFoundHandler(), nil)
 }
 
 func openAPITestDB(t *testing.T) *sql.DB {

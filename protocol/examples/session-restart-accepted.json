@@ -1,0 +1,8 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_107",
+  "request_id": "req_106",
+  "type": "session.restart.accepted",
+  "timestamp": "2026-12-05T05:00:01Z",
+  "payload": { "session_id": "session_001", "accepted": true }
+}

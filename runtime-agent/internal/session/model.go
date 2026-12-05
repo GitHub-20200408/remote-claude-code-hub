@@ -22,6 +22,8 @@ type Session struct {
 	WorkspaceID      string     `json:"workspace_id,omitempty"`
 	State            State      `json:"state"`
 	WorkingDirectory string     `json:"working_directory"`
+	ClaudeSessionID  string     `json:"-"`
+	ClaudeSyncError  string     `json:"-"`
 	ProcessID        *int       `json:"process_id,omitempty"`
 	ExitCode         *int       `json:"exit_code,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`

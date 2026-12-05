@@ -4,6 +4,7 @@ agent:
 
 control_plane:
   url: "wss://hub.example.com/ws/agent"
+  allow_insecure: false
 
 security:
   token_file: "/etc/remote-claude-agent/token"
