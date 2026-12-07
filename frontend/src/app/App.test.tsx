@@ -11,6 +11,8 @@ describe('App', () => {
     expect(markup).toContain('继续你的工作')
     expect(markup).toContain('Hosts')
     expect(markup).toContain('Sessions')
+    expect(markup).toContain('Workspaces')
+    expect(markup).not.toContain('Phase 5')
     expect(markup).toContain('General')
     expect(markup).toContain('Security')
     expect(markup).toContain('New Session')

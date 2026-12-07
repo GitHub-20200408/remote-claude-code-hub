@@ -47,7 +47,7 @@ func TestTmuxTerminalLifecycleAndManagerRestart(t *testing.T) {
 	}
 	defer database.Close()
 	store := NewStore(database)
-	manager, terminalManager, events := newTmuxSessionManager(store, socket)
+	manager, terminalManager, events := newTmuxSessionManager(t, store, socket)
 	ctx := context.Background()
 	if _, err := manager.Create(ctx, "request-1", CreatePayload{SessionID: "session-1", WorkingDirectory: t.TempDir(), Command: "claude"}); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestTmuxTerminalLifecycleAndManagerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restarted, _, restartedEvents := newTmuxSessionManager(store, socket)
+	restarted, _, restartedEvents := newTmuxSessionManager(t, store, socket)
 	reattached, err := restarted.AttachTerminal(terminal.AttachPayload{SessionID: "session-1", AfterSequence: 99, Cols: 100, Rows: 40})
 	if err != nil || !reattached.Response.Reset {
 		t.Fatalf("reattach after manager restart = %+v, %v", reattached, err)
@@ -118,12 +118,12 @@ func TestTerminalHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func newTmuxSessionManager(store *Store, socket string) (*Manager, *terminal.Manager, *terminalEvents) {
+func newTmuxSessionManager(t *testing.T, store *Store, socket string) (*Manager, *terminal.Manager, *terminalEvents) {
 	processes := process.NewTmuxManager(
 		os.Args[0], []string{"-test.run=TestTerminalHelperProcess", "--"}, []string{"REMOTE_CLAUDE_TERMINAL_HELPER=1"}, socket,
 	)
 	terminals := terminal.NewManager(socket)
-	manager := NewManager(store, processes, "claude", 5)
+	manager := newTestManager(t, store, processes, "claude", 5)
 	manager.SetTerminalManager(terminals)
 	events := &terminalEvents{output: make(chan terminal.Frame, 256)}
 	manager.SetEventSink(events)

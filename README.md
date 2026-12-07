@@ -1,15 +1,15 @@
 # Remote Claude Code Hub
 
-Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository contains the **completed Phase 4 Web Terminal** with tmux-backed Claude Code Sessions, not the complete V1 product.
+Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository contains the **completed Phase 5 Workspace management** with validated project directories and tmux-backed Claude Code Sessions, not the complete V1 product.
 
 The authoritative product and implementation baseline is [`docs/REMOTE_CLAUDE_CODE_HUB_V1.md`](docs/REMOTE_CLAUDE_CODE_HUB_V1.md).
 
 ## Architecture
 
-- **Frontend:** React, TypeScript, Vite, PWA, Host/Session management, xterm.js Terminal, resize, and reconnect.
-- **Control Plane:** Go modular monolith with persistent Host/Session records, health and management APIs, Agent command routing, and reconnect reconciliation.
-- **Runtime Agent:** Go module with WSS transport, independent SQLite storage, tmux-backed Claude Code Sessions, Terminal streaming, persistent command idempotency, and restart reattachment.
-- **Protocol:** eighteen language-neutral JSON Schema definitions plus a versioned Terminal Binary Frame specification.
+- **Frontend:** React, TypeScript, Vite, PWA, Host/Workspace/Session management, xterm.js Terminal, resize, and reconnect.
+- **Control Plane:** Go modular monolith with persistent Host/Workspace/Session records, health and management APIs, Agent command routing, and reconnect reconciliation.
+- **Runtime Agent:** Go module with WSS transport, independent SQLite storage, Workspace allow-list validation, tmux-backed Claude Code Sessions, Terminal streaming, persistent command idempotency, and restart reattachment.
+- **Protocol:** twenty-six language-neutral JSON Schema definitions plus a versioned Terminal Binary Frame specification.
 - **Terminal PoC:** independent direct-PTY and tmux Go packages retained as Phase 3 evidence; ADR-013 selects tmux for production.
 
 The browser connects only to the Control Plane. Runtime Agents actively connect over WSS. The two SQLite databases are independent, and Runtime Agents never access Control Plane storage.
@@ -64,6 +64,11 @@ GET  /health
 GET  /api/v1/health
 GET  /api/v1/hosts
 GET  /api/v1/hosts/{host_id}
+GET  /api/v1/hosts/{host_id}/workspaces
+POST /api/v1/hosts/{host_id}/workspaces
+GET  /api/v1/workspaces/{workspace_id}
+DELETE /api/v1/workspaces/{workspace_id}
+POST /api/v1/workspaces/{workspace_id}/validate
 GET  /api/v1/sessions
 POST /api/v1/sessions
 GET  /api/v1/sessions/{session_id}
@@ -72,7 +77,7 @@ GET  /ws/agent
 GET  /ws/terminal
 ```
 
-`POST /api/v1/sessions` accepts only `host_id`, `name`, optional `workspace_id`, and `working_directory`. It does not accept a command. The Control Plane generates the Session ID and sends the fixed logical command `claude` to the Agent. `Idempotency-Key` can be used to retry creation without creating another Session.
+`POST /api/v1/sessions` accepts only `host_id`, `name`, and `workspace_id`. It does not accept a command or an arbitrary `working_directory`. The Control Plane resolves the Host and canonical working directory from the validated Workspace, generates the Session ID, and sends the fixed logical command `claude` to the Agent. `Idempotency-Key` can be used to retry creation without creating another Session.
 
 The Runtime Agent uses the administrator-configured executable, arguments, and environment. Arbitrary Shell commands and per-request environment overrides are rejected.
 
@@ -101,7 +106,7 @@ Local configuration, databases, and token files under `data/` are ignored by Git
 npm run test:protocol
 ```
 
-The validator compiles all eighteen schemas and validates positive and negative fixtures. See [Agent Protocol](docs/technical/agent-protocol.md) and [Session Lifecycle](docs/technical/session-lifecycle.md).
+The validator compiles all twenty-six schemas and validates positive and negative fixtures. See [Agent Protocol](docs/technical/agent-protocol.md) and [Session Lifecycle](docs/technical/session-lifecycle.md).
 
 ## Documentation
 
@@ -117,6 +122,6 @@ The validator compiles all eighteen schemas and validates positive and negative 
 
 ## Current phase and next step
 
-Phase 4 is complete: the Browser can create and stop Sessions, attach xterm.js through Control Plane to tmux-backed Claude Code, exchange Binary Frame input/output, resize, reconnect with bounded replay, and reattach after a real Agent process restart. Browser detach does not stop Claude; Agent restart resets the terminal sequence and redraws the current tmux image.
+Phase 5 is complete: Workspaces store Agent-validated canonical paths, empty allow-lists fail closed, symlinks must resolve inside an allowed root, referenced Workspaces cannot be deleted, and new Sessions must select a Workspace instead of supplying an arbitrary directory. Create and Restart revalidate the Workspace before any replacement process starts. The Phase 4 Web Terminal and Claude lifecycle behavior remains intact.
 
-The next phase is Phase 5 Workspace management. Full user identity, Workspace allow-list enforcement, structured Chat, and production TLS deployment remain later phases.
+The next phase is Phase 6 Agent Chat evaluation and implementation. Full user identity, structured Chat, and production TLS deployment remain later phases.

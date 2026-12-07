@@ -921,6 +921,110 @@ button.nav-item:hover,
   white-space: nowrap;
 }
 
+.workspace-records {
+  border-top: 1px solid var(--border);
+}
+
+.workspace-record-head,
+.workspace-record {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(100px, 140px) minmax(100px, 140px) 90px 174px;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.workspace-record-head {
+  padding: var(--space-3) var(--space-4);
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.workspace-records > ul > li {
+  border-top: 1px solid var(--border);
+}
+
+.workspace-record {
+  min-height: 88px;
+  padding: var(--space-4);
+}
+
+.workspace-record-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.workspace-record-main > div {
+  min-width: 0;
+}
+
+.workspace-record-main h2 {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-record-main code {
+  display: block;
+  overflow: hidden;
+  margin-top: 6px;
+  color: var(--muted);
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-host-name {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-validation {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workspace-validation-error {
+  display: block;
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--danger);
+  font-size: 10px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-record-time {
+  color: var(--faint);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.workspace-record-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.workspace-delete-path {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -957,6 +1061,10 @@ button.nav-item:hover,
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+}
+
+.field-hint.is-error {
+  color: var(--danger);
 }
 
 .dialog {
@@ -1532,6 +1640,40 @@ button.nav-item:hover,
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: var(--space-4);
   }
+
+  .workspace-record-head {
+    display: none;
+  }
+
+  .workspace-record {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-3) var(--space-4);
+  }
+
+  .workspace-record-main {
+    grid-column: 1 / -1;
+  }
+
+  .workspace-host-name {
+    grid-column: 1;
+    padding-left: 48px;
+  }
+
+  .workspace-validation {
+    grid-column: 2;
+    grid-row: 2;
+    align-items: flex-end;
+  }
+
+  .workspace-record-time {
+    grid-column: 1;
+    padding-left: 48px;
+  }
+
+  .workspace-record-actions {
+    grid-column: 2;
+    grid-row: 3;
+  }
 }
 
 @media (max-width: 640px) {
@@ -1589,6 +1731,50 @@ button.nav-item:hover,
   .page-header .button {
     width: 100%;
     min-height: 44px;
+  }
+
+  .workspaces-page .page-header-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .workspace-record {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 0;
+  }
+
+  .workspace-record-main,
+  .workspace-host-name,
+  .workspace-validation,
+  .workspace-record-time,
+  .workspace-record-actions {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .workspace-host-name,
+  .workspace-record-time {
+    padding-left: 48px;
+  }
+
+  .workspace-validation {
+    align-items: flex-start;
+    padding-left: 48px;
+  }
+
+  .workspace-validation-error {
+    max-width: min(100%, 360px);
+    white-space: normal;
+  }
+
+  .workspace-record-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    padding-left: 48px;
+  }
+
+  .workspace-record-actions .button {
+    min-height: 40px;
   }
 
   .recent-session {

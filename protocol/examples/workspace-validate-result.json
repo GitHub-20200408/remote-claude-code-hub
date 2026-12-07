@@ -1,0 +1,11 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_workspace_002",
+  "request_id": "req_workspace_001",
+  "type": "workspace.validate.result",
+  "timestamp": "2026-12-05T10:00:01Z",
+  "payload": {
+    "path": "/data/projects/demo",
+    "valid": true
+  }
+}

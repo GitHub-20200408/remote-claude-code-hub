@@ -49,7 +49,7 @@ export function HomePage({
           {loading && sessions.length === 0 ? <LoadingList label="正在加载最近 Sessions" /> : recentSessions.length === 0 ? (
             <EmptyState
               action={<Button onClick={onNewSession} variant="primary">创建第一个 Session</Button>}
-              description="选择 Host 和项目目录，开始一个持久化的 Claude Code 会话。"
+              description="选择 Host 和已验证 Workspace，开始一个持久化的 Claude Code 会话。"
               icon="sessions"
               title="从一项新工作开始"
             />

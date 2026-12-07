@@ -1,0 +1,8 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_workspace_003",
+  "request_id": "req_workspace_002",
+  "type": "workspace.list",
+  "timestamp": "2026-12-05T10:01:00Z",
+  "payload": {}
+}

@@ -51,6 +51,19 @@ type errorPayload struct {
 	Retryable bool   `json:"retryable"`
 }
 
+type workspaceValidatePayload struct {
+	Path string `json:"path"`
+}
+
+type workspaceValidateResult struct {
+	Path  string `json:"path"`
+	Valid bool   `json:"valid"`
+}
+
+type workspaceListResult struct {
+	Paths []string `json:"paths"`
+}
+
 func newEnvelope(messageType, requestID string, payload any) (envelope, error) {
 	encoded, err := json.Marshal(payload)
 	if err != nil {

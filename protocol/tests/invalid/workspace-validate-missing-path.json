@@ -1,0 +1,8 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_workspace_invalid_001",
+  "request_id": "req_workspace_invalid_001",
+  "type": "workspace.validate",
+  "timestamp": "2026-12-05T10:02:00Z",
+  "payload": {}
+}

@@ -34,6 +34,10 @@ const schemaPaths = [
   'terminal/attached.schema.json',
   'terminal/resize.schema.json',
   'terminal/detach.schema.json',
+  'workspace/validate.schema.json',
+  'workspace/validate.result.schema.json',
+  'workspace/list.schema.json',
+  'workspace/list.result.schema.json',
 ]
 const schemas = await Promise.all(schemaPaths.map(readJSON))
 const ajv = new Ajv2020({ allErrors: true, strict: true })
@@ -63,6 +67,10 @@ const validCases = [
   ['terminal/attached.schema.json', 'examples/terminal-attached.json'],
   ['terminal/resize.schema.json', 'examples/terminal-resize.json'],
   ['terminal/detach.schema.json', 'examples/terminal-detach.json'],
+  ['workspace/validate.schema.json', 'examples/workspace-validate.json'],
+  ['workspace/validate.result.schema.json', 'examples/workspace-validate-result.json'],
+  ['workspace/list.schema.json', 'examples/workspace-list.json'],
+  ['workspace/list.result.schema.json', 'examples/workspace-list-result.json'],
 ]
 for (const [schemaPath, examplePath] of validCases) {
   const validate = ajv.getSchema(schemaPath)
@@ -78,6 +86,8 @@ const invalidCases = [
   ['agent/registered.schema.json', 'tests/invalid/agent-registered-not-accepted.json'],
   ['session/create.schema.json', 'tests/invalid/session-create-arbitrary-command.json'],
   ['terminal/resize.schema.json', 'tests/invalid/terminal-resize-zero.json'],
+  ['workspace/validate.schema.json', 'tests/invalid/workspace-validate-missing-path.json'],
+  ['workspace/list.result.schema.json', 'tests/invalid/workspace-list-result-missing-paths.json'],
 ]
 for (const [schemaPath, fixturePath] of invalidCases) {
   const validate = ajv.getSchema(schemaPath)

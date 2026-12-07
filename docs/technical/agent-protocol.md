@@ -36,7 +36,7 @@ The Control Plane limits control messages to 64 KiB. Unsupported versions receiv
 4. The response contains the same `agent_id`, `accepted: true`, and `heartbeat_interval_seconds: 15`.
 5. A failed first message, invalid registration, or rejected identity closes the connection. The Agent applies reconnect backoff.
 
-Capabilities are currently an empty array because Session, Workspace, and Terminal features have not been implemented.
+Current Runtime Agents advertise `session`, `terminal`, and `workspace` capabilities. Workspace commands use the same envelope and request correlation: `workspace.validate` returns an Agent-resolved canonical path, while `workspace.list` returns configured allow-list roots only.
 
 ## Heartbeat sequence
 
@@ -46,7 +46,7 @@ Capabilities are currently an empty array because Session, Workspace, and Termin
 4. A valid heartbeat updates `status: online` and `last_seen_at`, then returns `agent.heartbeat.ack`.
 5. The Control Plane read deadline is 45 seconds: three missed default heartbeats close the connection and mark the Host offline.
 
-Terminal traffic must not block this control loop; Terminal transport is not yet implemented.
+Session and Workspace commands share this control loop. Terminal streaming uses the same authenticated Agent connection with bounded frames and serialized writes; Terminal traffic must not block heartbeat processing.
 
 ## Disconnect and reconnect
 
@@ -61,4 +61,4 @@ GET /api/v1/hosts
 GET /api/v1/hosts/{host_id}
 ```
 
-The current Host store is in memory. Phase 2 adds persistent models and Session reconciliation; an offline Host is never interpreted as proof that its remote processes stopped.
+Host, Workspace, and Session records are persistent. Registration triggers Session reconciliation; an offline Host is never interpreted as proof that its remote processes stopped.

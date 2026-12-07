@@ -18,6 +18,7 @@ import (
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
 	"github.com/remote-claude-code-hub/control-plane/internal/storage/sqlite"
 	"github.com/remote-claude-code-hub/control-plane/internal/terminal"
+	"github.com/remote-claude-code-hub/control-plane/internal/workspace"
 	"github.com/remote-claude-code-hub/control-plane/pkg/logger"
 )
 
@@ -63,8 +64,10 @@ func run(configPath string) error {
 	}
 	defer database.Close()
 	hosts := host.NewManager(database)
-	sessions := session.NewManager(session.NewStore(database), hosts)
+	workspaces := workspace.NewManager(workspace.NewStore(database), hosts)
+	sessions := session.NewManager(session.NewStore(database), hosts, workspaces)
 	agentService := agent.NewService(log, hosts, token, sessions)
+	workspaces.SetGateway(agentService)
 	sessions.SetGateway(agentService)
 	terminalGateway := terminal.NewGateway(sessions, agentService, browserToken)
 	sessions.SetTerminalGateway(terminalGateway)
@@ -72,7 +75,7 @@ func run(configPath string) error {
 
 	server := &http.Server{
 		Addr:              cfg.Server.Address,
-		Handler:           api.NewRouter(hosts, sessions, agentService, terminalGateway),
+		Handler:           api.NewRouter(hosts, workspaces, sessions, agentService, terminalGateway),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout(),
 	}
 	serverErrors := make(chan error, 1)

@@ -8,12 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
 	"github.com/remote-claude-code-hub/runtime-agent/internal/process"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/terminal"
+	"github.com/remote-claude-code-hub/runtime-agent/internal/workspace"
 )
 
 type EventSink interface {
@@ -116,6 +116,7 @@ type Manager struct {
 	terminals   *terminal.Manager
 	history     HistoryCleaner
 	registry    SessionRegistry
+	workspaces  *workspace.Validator
 	trackers    map[string]sessionTracker
 	trackerMu   sync.Mutex
 	commandMu   sync.Mutex
@@ -141,6 +142,10 @@ func (m *Manager) SetSessionRegistry(registry SessionRegistry) {
 	m.registry = registry
 }
 
+func (m *Manager) SetWorkspaceValidator(validator *workspace.Validator) {
+	m.workspaces = validator
+}
+
 func (m *Manager) SetTerminalEventSink(events TerminalEventSink) {
 	if m.terminals != nil {
 		m.terminals.SetEmitter(events.SendTerminalOutput)
@@ -153,6 +158,11 @@ func (m *Manager) Create(ctx context.Context, requestID string, payload CreatePa
 	if err := m.validateCreate(payload); err != nil {
 		return CreateResult{}, err
 	}
+	canonical, err := m.validateWorkspaceDirectory(payload.WorkingDirectory)
+	if err != nil {
+		return CreateResult{}, err
+	}
+	payload.WorkingDirectory = canonical
 
 	record, err := m.store.GetCommand(requestID, "session.create")
 	if err == nil {
@@ -323,6 +333,9 @@ func (m *Manager) Restart(ctx context.Context, requestID string, payload StopPay
 	}
 	if current.State != StateStopped && current.State != StateExited && current.State != StateFailed {
 		return CreateResult{}, protocolError("INVALID_MESSAGE", "session must be stopped, exited, or failed", false)
+	}
+	if _, err := m.validateWorkspaceDirectory(current.WorkingDirectory); err != nil {
+		return CreateResult{}, err
 	}
 	if m.registry == nil {
 		return CreateResult{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", "Claude active session registry is not configured", true)
@@ -750,11 +763,23 @@ func (m *Manager) validateCreate(payload CreatePayload) error {
 	if len(payload.Environment) > 0 {
 		return protocolError("INVALID_MESSAGE", "environment overrides are not enabled", false)
 	}
-	info, err := os.Stat(payload.WorkingDirectory)
-	if err != nil || !info.IsDir() {
-		return protocolError("WORKSPACE_NOT_FOUND", "working directory does not exist", false)
-	}
 	return nil
+}
+
+func (m *Manager) validateWorkspaceDirectory(path string) (string, error) {
+	if m.workspaces == nil {
+		return "", protocolError("WORKSPACE_ACCESS_DENIED", "workspace validator is not configured", false)
+	}
+	canonical, err := m.workspaces.Validate(path)
+	if err != nil {
+		code := workspace.CodeAccessDenied
+		var validationErr *workspace.ValidationError
+		if errors.As(err, &validationErr) {
+			code = validationErr.Code
+		}
+		return "", protocolError(code, err.Error(), false)
+	}
+	return canonical, nil
 }
 
 func (m *Manager) saveCommand(requestID, commandType, sessionID string, result any) error {

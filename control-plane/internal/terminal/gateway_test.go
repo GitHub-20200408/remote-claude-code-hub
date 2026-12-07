@@ -193,7 +193,7 @@ func newTestGateway(t *testing.T, token string) (*Gateway, *fakeAgentGateway) {
 		t.Fatal(err)
 	}
 	agents := &fakeAgentGateway{}
-	return NewGateway(session.NewManager(store, hosts), agents, token), agents
+	return NewGateway(session.NewManager(store, hosts, nil), agents, token), agents
 }
 
 func dialTerminal(t *testing.T, serverURL string) *gorilla.Conn {

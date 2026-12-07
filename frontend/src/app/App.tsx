@@ -15,18 +15,27 @@ import { NewSessionDialog } from '../features/sessions/NewSessionDialog'
 import { SessionsPage } from '../features/sessions/SessionsPage'
 import { canOpenSession, canRestartSession } from '../features/sessions/sessionMeta'
 import { SettingsPage } from '../features/settings/SettingsPage'
+import { NewWorkspaceDialog } from '../features/workspaces/NewWorkspaceDialog'
+import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
+import { isWorkspaceValid } from '../features/workspaces/workspaceMeta'
 import { useTheme } from '../hooks/useTheme'
 import {
   createSession,
+  createWorkspace as createWorkspaceRequest,
   deleteSession as deleteSessionRequest,
+  deleteWorkspace as deleteWorkspaceRequest,
   getSession,
   listHosts,
   listSessions,
+  listWorkspaces,
   restartSession as restartSessionRequest,
   stopSession,
+  validateWorkspace as validateWorkspaceRequest,
   type CreateSessionRequest,
+  type CreateWorkspaceRequest,
   type Host,
   type Session,
+  type Workspace,
 } from '../services/api/client'
 
 interface PendingTerminalAction {
@@ -43,9 +52,16 @@ export function App() {
   const [view, setView] = useState<AppView>('home')
   const [hosts, setHosts] = useState<Host[]>([])
   const [sessions, setSessions] = useState<Session[]>([])
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [workspaceLoadKey, setWorkspaceLoadKey] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false)
+  const [workspaceCreateOpen, setWorkspaceCreateOpen] = useState(false)
+  const [validatingWorkspaceID, setValidatingWorkspaceID] = useState<string | null>(null)
+  const [deletingWorkspaceID, setDeletingWorkspaceID] = useState<string | null>(null)
+  const [workspaceDeleteTarget, setWorkspaceDeleteTarget] = useState<Workspace | null>(null)
   const [stoppingID, setStoppingID] = useState<string | null>(null)
   const [stopTarget, setStopTarget] = useState<Session | null>(null)
   const [restartingID, setRestartingID] = useState<string | null>(null)
@@ -60,6 +76,23 @@ export function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const previousHosts = useRef<Host[]>([])
   const previousSessions = useRef<Session[]>([])
+
+  const workspaceHostsKey = hosts.map((host) => host.id).join('|')
+  const workspacesLoading = view === 'workspaces' && workspaceLoadKey !== workspaceHostsKey
+
+  const loadWorkspaces = useCallback((hostList: Host[], loadKey: string, signal?: AbortSignal) => {
+    return Promise.all(hostList.map((host) => listWorkspaces(host.id, signal)))
+      .then((groups) => {
+        if (signal?.aborted) return
+        setWorkspaces(groups.flat())
+        setWorkspaceLoadKey(loadKey)
+      })
+      .catch((error: unknown) => {
+        if (signal?.aborted) return
+        setWorkspaceLoadKey(loadKey)
+        setToast({ tone: 'error', title: '无法加载 Workspaces', detail: errorMessage(error) })
+      })
+  }, [])
 
   const loadResources = useCallback((signal?: AbortSignal, notify = false) => {
     return Promise.all([listHosts(signal), listSessions(signal)])
@@ -99,13 +132,20 @@ export function App() {
     return () => controller.abort()
   }, [loadResources])
 
+  useEffect(() => {
+    if (view !== 'workspaces') return
+    const controller = new AbortController()
+    void loadWorkspaces(hosts, workspaceHostsKey, controller.signal)
+    return () => controller.abort()
+  }, [hosts, loadWorkspaces, view, workspaceHostsKey])
+
   const selectedSession = sessions.find((session) => session.id === selectedID) ?? null
   const selectedHostname = selectedSession
     ? (hosts.find((host) => host.id === selectedSession.host_id)?.hostname ?? selectedSession.host_id)
     : ''
   const title = view === 'terminal'
     ? (selectedSession?.name ?? 'Terminal')
-    : ({ home: 'Home', sessions: 'Sessions', hosts: 'Hosts', general: 'General', security: 'Security', about: 'About' } as const)[view]
+    : ({ home: 'Home', sessions: 'Sessions', hosts: 'Hosts', workspaces: 'Workspaces', general: 'General', security: 'Security', about: 'About' } as const)[view]
 
   useEffect(() => {
     document.title = `${title} · Remote Claude Code Hub`
@@ -185,8 +225,8 @@ export function App() {
   }
 
   async function handleCreate(input: CreateSessionRequest): Promise<boolean> {
-    if (!input.host_id || !input.name || !input.working_directory) {
-      setToast({ tone: 'error', title: '无法创建 Session', detail: 'Host、Session 名称和工作目录均为必填项。' })
+    if (!input.host_id || !input.name || !input.workspace_id) {
+      setToast({ tone: 'error', title: '无法创建 Session', detail: 'Host、Session 名称和 Workspace 均为必填项。' })
       return false
     }
 
@@ -202,6 +242,60 @@ export function App() {
       return false
     } finally {
       setCreating(false)
+    }
+  }
+
+  async function handleWorkspaceCreate(hostID: string, input: CreateWorkspaceRequest): Promise<boolean> {
+    if (!hostID || !input.name || !input.path) {
+      setToast({ tone: 'error', title: '无法添加 Workspace', detail: 'Host、名称和项目目录均为必填项。' })
+      return false
+    }
+
+    setCreatingWorkspace(true)
+    try {
+      const created = await createWorkspaceRequest(hostID, input)
+      setWorkspaces((current) => [...current.filter((workspace) => workspace.id !== created.id), created])
+      setToast({ tone: 'success', title: 'Workspace 已添加', detail: `${created.name} 已验证，canonical path：${created.path}` })
+      return true
+    } catch (error) {
+      setToast({ tone: 'error', title: 'Workspace 添加失败', detail: errorMessage(error) })
+      return false
+    } finally {
+      setCreatingWorkspace(false)
+    }
+  }
+
+  async function handleWorkspaceValidate(workspace: Workspace): Promise<void> {
+    setValidatingWorkspaceID(workspace.id)
+    try {
+      const validated = await validateWorkspaceRequest(workspace.id)
+      setWorkspaces((current) => current.map((item) => (item.id === validated.id ? validated : item)))
+      const valid = isWorkspaceValid(validated)
+      setToast({
+        tone: valid ? 'success' : 'error',
+        title: valid ? 'Workspace 验证通过' : 'Workspace 验证失败',
+        detail: valid ? `${validated.name}：${validated.path}` : (validated.last_validation_error || 'Agent 尚未确认此目录可用。'),
+      })
+    } catch (error) {
+      setToast({ tone: 'error', title: 'Workspace 重验失败', detail: errorMessage(error) })
+    } finally {
+      setValidatingWorkspaceID(null)
+    }
+  }
+
+  async function confirmWorkspaceDelete(): Promise<void> {
+    if (!workspaceDeleteTarget) return
+    const target = workspaceDeleteTarget
+    setDeletingWorkspaceID(target.id)
+    try {
+      await deleteWorkspaceRequest(target.id)
+      setWorkspaces((current) => current.filter((workspace) => workspace.id !== target.id))
+      setWorkspaceDeleteTarget(null)
+      setToast({ tone: 'success', title: 'Workspace 已删除', detail: `${target.name} 的 Hub 记录已删除，远端目录未改动。` })
+    } catch (error) {
+      setToast({ tone: 'error', title: 'Workspace 删除失败', detail: errorMessage(error) })
+    } finally {
+      setDeletingWorkspaceID(null)
     }
   }
 
@@ -287,6 +381,19 @@ export function App() {
     )
   } else if (view === 'hosts') {
     content = <HostsPage hosts={hosts} loading={loading} sessions={sessions} />
+  } else if (view === 'workspaces') {
+    content = (
+      <WorkspacesPage
+        deletingID={deletingWorkspaceID}
+        hosts={hosts}
+        loading={loading || workspacesLoading}
+        validatingID={validatingWorkspaceID}
+        workspaces={workspaces}
+        onAddWorkspace={() => setWorkspaceCreateOpen(true)}
+        onRequestDelete={setWorkspaceDeleteTarget}
+        onValidate={(workspace) => void handleWorkspaceValidate(workspace)}
+      />
+    )
   } else if (view === 'terminal') {
     content = selectedSession && activeToken ? (
       <TerminalPanel
@@ -348,6 +455,32 @@ export function App() {
         onClose={() => setCreateOpen(false)}
         onCreate={handleCreate}
       />
+
+      <NewWorkspaceDialog
+        creating={creatingWorkspace}
+        hosts={hosts}
+        open={workspaceCreateOpen}
+        onClose={() => setWorkspaceCreateOpen(false)}
+        onCreate={handleWorkspaceCreate}
+      />
+
+      <Dialog
+        description="仅删除 Hub 中的 Workspace 元数据，不会删除远端目录。被任何 Session 引用的 Workspace 无法删除。"
+        onClose={() => setWorkspaceDeleteTarget(null)}
+        open={workspaceDeleteTarget !== null}
+        title="删除 Workspace？"
+      >
+        <div className="dialog-form">
+          <p className="confirmation-copy">确认删除「{workspaceDeleteTarget?.name}」吗？</p>
+          <code className="workspace-delete-path">{workspaceDeleteTarget?.path}</code>
+          <div className="dialog-actions">
+            <Button onClick={() => setWorkspaceDeleteTarget(null)}>取消</Button>
+            <Button disabled={deletingWorkspaceID !== null} onClick={() => void confirmWorkspaceDelete()} variant="danger">
+              {deletingWorkspaceID ? '正在删除…' : '删除 Workspace'}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
 
       <Dialog
         description={tokenTarget ? `${tokenTarget.restart ? '恢复同一 Claude 会话并连接' : '连接'}「${tokenTarget.session.name}」的远端持久化终端。` : '连接远端持久化终端。'}

@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 4 provides the complete Web Terminal path: xterm.js, Browser WebSocket, Control Plane Terminal Gateway, Binary Frame, tmux-backed Claude Code Sessions, bounded replay, resize, Terminal Token checks, and Agent restart reattachment.
+Phase 5 adds Workspace metadata and APIs, Agent-side canonical path and permission validation, allow-list enforcement on Session Create/Restart, and Workspace selection in the Browser. Phase 4 provides the complete Web Terminal path: xterm.js, Browser WebSocket, Control Plane Terminal Gateway, Binary Frame, tmux-backed Claude Code Sessions, bounded replay, resize, Terminal Token checks, and Agent restart reattachment.
 
 ## Current topology
 
@@ -31,10 +31,10 @@ The browser never connects directly to a Runtime Agent. Control Plane and Agent 
 
 | Component | Current implementation | Explicitly deferred |
 | --- | --- | --- |
-| Frontend | React/TypeScript/Vite/PWA, Host/Session UI, xterm.js input/output, resize, reconnect | Workspace, Chat |
-| Control Plane | Persistent Host/Session records and APIs, command correlation, Terminal Gateway, Terminal Token and Host ownership checks | Full user authentication, Host CRUD, Workspace |
-| Runtime Agent | WSS transport, local SQLite, tmux lifecycle, Terminal streaming, bounded replay, restart reattachment | Workspace allow-list enforcement |
-| Protocol | Eighteen schemas plus Binary Frame v1 for connection, Session, and Terminal | Workspace messages |
+| Frontend | React/TypeScript/Vite/PWA, Host/Workspace/Session UI, xterm.js input/output, resize, reconnect | Chat |
+| Control Plane | Persistent Host/Workspace/Session records and APIs, Workspace validation status, command correlation, Terminal Gateway, Terminal Token and Host ownership checks | Full user authentication, Host CRUD |
+| Runtime Agent | WSS transport, local SQLite, Workspace canonical path/permission and allow-list validation, tmux lifecycle, Terminal streaming, bounded replay, restart reattachment | Filesystem sandbox beyond Session cwd validation |
+| Protocol | Twenty-six schemas plus Binary Frame v1 for connection, Session, Terminal, and Workspace | Chat messages |
 | Terminal PoC | Independent direct-PTY/tmux implementations, all Linux scenarios, resource comparison, real Claude Code startup, accepted ADR-013 | Phase 4 production tmux integration and Terminal transport |
 
 ## Module boundaries
@@ -49,7 +49,9 @@ The browser never connects directly to a Runtime Agent. Control Plane and Agent 
 
 ## Lifecycle and recovery
 
-Creation persists a `creating` record before dispatch. The Agent stores its own `creating` record, starts the controlled executable, persists `running`, returns `session.create.accepted`, and emits `session.started`.
+Workspace creation and revalidation ask the owning Agent to resolve the canonical path and verify directory existence, permissions, sensitive-path rules, symlink containment, and configured allow-list roots. An empty allow-list rejects all Workspace validation. Deleting a Workspace referenced by any Session returns `409` and never deletes the remote directory.
+
+Session creation requires a validated Workspace from the same Host, persists its canonical path in a `creating` record, and dispatches without accepting a browser-supplied working directory. The Agent revalidates that path before starting tmux, stores its own `creating` record, starts the controlled executable, persists `running`, returns `session.create.accepted`, and emits `session.started`. Control Plane and Agent both revalidate the Workspace before Restart; failure starts no replacement process.
 
 Stop changes the business state to `stopping`, signals only the target process, persists `stopped`, and returns `session.stopped`. Unexpected process exit produces `session.exited`. Host offline never implies Session stopped.
 

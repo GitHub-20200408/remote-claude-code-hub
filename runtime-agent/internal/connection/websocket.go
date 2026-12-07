@@ -13,6 +13,7 @@ import (
 	gorilla "github.com/gorilla/websocket"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/session"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/terminal"
+	"github.com/remote-claude-code-hub/runtime-agent/internal/workspace"
 )
 
 type Config struct {
@@ -42,12 +43,18 @@ type SessionManager interface {
 	DetachTerminal(payload terminal.DetachPayload) error
 }
 
+type WorkspaceManager interface {
+	Validate(path string) (string, error)
+	AllowedDirectories() []string
+}
+
 type WebSocketManager struct {
-	config    Config
-	logger    *slog.Logger
-	dialer    *gorilla.Dialer
-	startedAt time.Time
-	sessions  SessionManager
+	config     Config
+	logger     *slog.Logger
+	dialer     *gorilla.Dialer
+	startedAt  time.Time
+	sessions   SessionManager
+	workspaces WorkspaceManager
 
 	mu      sync.Mutex
 	conn    *gorilla.Conn
@@ -80,6 +87,10 @@ func NewWebSocketManager(config Config, logger *slog.Logger) *WebSocketManager {
 
 func (m *WebSocketManager) SetSessionManager(sessions SessionManager) {
 	m.sessions = sessions
+}
+
+func (m *WebSocketManager) SetWorkspaceManager(workspaces WorkspaceManager) {
+	m.workspaces = workspaces
 }
 
 func (m *WebSocketManager) Run(ctx context.Context) error {
@@ -220,6 +231,10 @@ func (m *WebSocketManager) readLoop(ctx context.Context, conn *gorilla.Conn, hea
 				go m.handleSessionRestart(ctx, conn, message)
 			case "session.delete":
 				go m.handleSessionDelete(ctx, conn, message)
+			case "workspace.validate":
+				go m.handleWorkspaceValidate(conn, message)
+			case "workspace.list":
+				go m.handleWorkspaceList(conn, message)
 			case "terminal.attach":
 				go m.handleTerminalAttach(conn, message)
 			case "terminal.resize":
@@ -322,6 +337,39 @@ func (m *WebSocketManager) handleSessionDelete(ctx context.Context, conn *gorill
 		return
 	}
 	response, _ := newEnvelope("session.deleted", message.RequestID, deleted)
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) handleWorkspaceValidate(conn *gorilla.Conn, message envelope) {
+	var payload workspaceValidatePayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil || payload.Path == "" {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "INVALID_MESSAGE", Message: "workspace path is required", Retryable: false})
+		return
+	}
+	if m.workspaces == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "WORKSPACE_ACCESS_DENIED", Message: "workspace validator is not configured", Retryable: false})
+		return
+	}
+	canonical, err := m.workspaces.Validate(payload.Path)
+	if err != nil {
+		code := workspace.CodeAccessDenied
+		var validationErr *workspace.ValidationError
+		if errors.As(err, &validationErr) {
+			code = validationErr.Code
+		}
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: code, Message: err.Error(), Retryable: false})
+		return
+	}
+	response, _ := newEnvelope("workspace.validate.result", message.RequestID, workspaceValidateResult{Path: canonical, Valid: true})
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) handleWorkspaceList(conn *gorilla.Conn, message envelope) {
+	paths := []string{}
+	if m.workspaces != nil {
+		paths = m.workspaces.AllowedDirectories()
+	}
+	response, _ := newEnvelope("workspace.list.result", message.RequestID, workspaceListResult{Paths: paths})
 	_ = m.writeJSON(conn, response)
 }
 

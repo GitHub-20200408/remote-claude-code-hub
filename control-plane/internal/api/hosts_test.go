@@ -8,6 +8,7 @@ import (
 
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
+	"github.com/remote-claude-code-hub/control-plane/internal/workspace"
 )
 
 func TestHostRoutesExposeAgentStatus(t *testing.T) {
@@ -16,7 +17,8 @@ func TestHostRoutesExposeAgentStatus(t *testing.T) {
 	if _, err := hosts.Register(host.Registration{AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64"}); err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(hosts, session.NewManager(session.NewStore(db), hosts), http.NotFoundHandler(), nil)
+	workspaces := workspace.NewManager(workspace.NewStore(db), hosts)
+	router := NewRouter(hosts, workspaces, session.NewManager(session.NewStore(db), hosts, workspaces), http.NotFoundHandler(), nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/hosts/agent-test", nil))
 	if recorder.Code != http.StatusOK {

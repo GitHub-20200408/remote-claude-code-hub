@@ -11,6 +11,7 @@ import (
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
 	"github.com/remote-claude-code-hub/control-plane/internal/storage/sqlite"
+	"github.com/remote-claude-code-hub/control-plane/internal/workspace"
 )
 
 func TestHealthRoutes(t *testing.T) {
@@ -49,8 +50,9 @@ func newTestRouter(t *testing.T) http.Handler {
 	}
 	t.Cleanup(func() { db.Close() })
 	hosts := host.NewManager(db)
-	sessions := session.NewManager(session.NewStore(db), hosts)
-	return NewRouter(hosts, sessions, http.NotFoundHandler(), nil)
+	workspaces := workspace.NewManager(workspace.NewStore(db), hosts)
+	sessions := session.NewManager(session.NewStore(db), hosts, workspaces)
+	return NewRouter(hosts, workspaces, sessions, http.NotFoundHandler(), nil)
 }
 
 func openAPITestDB(t *testing.T) *sql.DB {

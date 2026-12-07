@@ -15,6 +15,7 @@ import (
 
 	"github.com/remote-claude-code-hub/runtime-agent/internal/process"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/storage"
+	"github.com/remote-claude-code-hub/runtime-agent/internal/workspace"
 )
 
 func TestHelperProcess(t *testing.T) {
@@ -42,7 +43,7 @@ func TestManagerCreatesParallelSessionsAndIsIdempotent(t *testing.T) {
 	defer database.Close()
 	store := NewStore(database)
 	processes := newTestProcessManager()
-	manager := NewManager(store, processes, "claude", 5)
+	manager := newTestManager(t, store, processes, "claude", 5)
 
 	first, err := manager.Create(context.Background(), "request-1", CreatePayload{
 		SessionID: "session-1", WorkingDirectory: t.TempDir(), Command: "claude",
@@ -99,7 +100,7 @@ func TestManagerEnforcesSessionLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	manager := NewManager(NewStore(database), newTestProcessManager(), "claude", 1)
+	manager := newTestManager(t, NewStore(database), newTestProcessManager(), "claude", 1)
 	if _, err := manager.Create(context.Background(), "request-1", CreatePayload{SessionID: "session-1", WorkingDirectory: t.TempDir(), Command: "claude"}); err != nil {
 		t.Fatal(err)
 	}
@@ -119,13 +120,71 @@ func TestManagerRejectsArbitraryCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	manager := NewManager(NewStore(database), newTestProcessManager(), "claude", 5)
+	manager := newTestManager(t, NewStore(database), newTestProcessManager(), "claude", 5)
 	_, err = manager.Create(context.Background(), "request-1", CreatePayload{
 		SessionID: "session-1", WorkingDirectory: t.TempDir(), Command: "bash",
 	})
 	var protocolErr *ProtocolError
 	if !errors.As(err, &protocolErr) || protocolErr.Code != "INVALID_MESSAGE" {
 		t.Fatalf("Create() error = %v", err)
+	}
+}
+
+func TestManagerRevalidatesWorkspaceOnCreateAndRestart(t *testing.T) {
+	database, err := storage.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	store := NewStore(database)
+	processes := newTestProcessManager()
+	manager := NewManager(store, processes, "claude", 5)
+	root := t.TempDir()
+	allowed := filepath.Join(root, "allowed")
+	outside := filepath.Join(root, "outside")
+	for _, directory := range []string{allowed, outside} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	validator, err := workspace.NewValidator([]string{allowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.SetWorkspaceValidator(validator)
+
+	_, err = manager.Create(context.Background(), "create-denied", CreatePayload{
+		SessionID: "session-denied", WorkingDirectory: outside, Command: "claude",
+	})
+	var protocolErr *ProtocolError
+	if !errors.As(err, &protocolErr) || protocolErr.Code != "WORKSPACE_ACCESS_DENIED" {
+		t.Fatalf("Create(outside) error = %v", err)
+	}
+	if len(processes.starts) != 0 {
+		t.Fatal("denied Create started a process")
+	}
+	if _, err := store.Get("session-denied"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("denied Create persisted a session: %v", err)
+	}
+
+	payload := CreatePayload{SessionID: "session-workspace", WorkingDirectory: allowed, Command: "claude"}
+	if _, err := manager.Create(context.Background(), "create-workspace", payload); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := manager.Stop(ctx, "stop-workspace", StopPayload{SessionID: payload.SessionID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(allowed); err != nil {
+		t.Fatal(err)
+	}
+	_, err = manager.Restart(ctx, "restart-workspace", StopPayload{SessionID: payload.SessionID})
+	if !errors.As(err, &protocolErr) || protocolErr.Code != "WORKSPACE_NOT_FOUND" {
+		t.Fatalf("Restart() error = %v", err)
+	}
+	if len(processes.starts) != 1 {
+		t.Fatal("denied Restart started a replacement process")
 	}
 }
 
@@ -136,7 +195,7 @@ func TestDuplicateCreateUsesPersistentCommandRecord(t *testing.T) {
 	}
 	defer database.Close()
 	store := NewStore(database)
-	manager := NewManager(store, newTestProcessManager(), "claude", 5)
+	manager := newTestManager(t, store, newTestProcessManager(), "claude", 5)
 	payload := CreatePayload{SessionID: "session-1", WorkingDirectory: t.TempDir(), Command: "claude"}
 	first, err := manager.Create(context.Background(), "request-1", payload)
 	if err != nil {
@@ -148,7 +207,7 @@ func TestDuplicateCreateUsesPersistentCommandRecord(t *testing.T) {
 		_, _ = manager.Stop(ctx, "stop-1", StopPayload{SessionID: "session-1"})
 	}()
 
-	restartedManager := NewManager(store, newTestProcessManager(), "claude", 5)
+	restartedManager := newTestManager(t, store, newTestProcessManager(), "claude", 5)
 	duplicate, err := restartedManager.Create(context.Background(), "request-1", payload)
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +257,7 @@ func TestManagerRestartsAfterNaturalExitAndRegistryCleanup(t *testing.T) {
 		os.Args[0], []string{"-test.run=TestHelperProcess", "--"},
 		[]string{"REMOTE_CLAUDE_TEST_HELPER=1", "REMOTE_CLAUDE_TEST_EXIT_FILE=" + exitFile},
 	)}
-	manager := NewManager(store, processes, "claude", 5)
+	manager := newTestManager(t, store, processes, "claude", 5)
 	registry := &fakeSessionRegistry{sessions: make(map[int]string), ready: make(chan int, 1)}
 	manager.SetSessionRegistry(registry)
 	payload := CreatePayload{SessionID: "session-natural-exit", WorkingDirectory: t.TempDir(), Command: "claude"}
@@ -268,7 +327,7 @@ func TestManagerTracksActiveClaudeSessionAcrossRestartAndDelete(t *testing.T) {
 	defer database.Close()
 	store := NewStore(database)
 	processes := newTestProcessManager()
-	manager := NewManager(store, processes, "claude", 5)
+	manager := newTestManager(t, store, processes, "claude", 5)
 	registry := &fakeSessionRegistry{sessions: make(map[int]string)}
 	manager.SetSessionRegistry(registry)
 	cleaner := &fakeHistoryCleaner{}
@@ -358,7 +417,7 @@ func TestManagerRestartConstraintsResetAndReplay(t *testing.T) {
 	defer database.Close()
 	store := NewStore(database)
 	processes := newTestProcessManager()
-	manager := NewManager(store, processes, "claude", 5)
+	manager := newTestManager(t, store, processes, "claude", 5)
 	registry := &fakeSessionRegistry{sessions: make(map[int]string)}
 	manager.SetSessionRegistry(registry)
 	workingDirectory := t.TempDir()
@@ -443,7 +502,7 @@ func TestManagerDeleteUnknownAndReplayAfterRemoval(t *testing.T) {
 	defer database.Close()
 	store := NewStore(database)
 	processes := newTestProcessManager()
-	manager := NewManager(store, processes, "claude", 5)
+	manager := newTestManager(t, store, processes, "claude", 5)
 	payload := CreatePayload{SessionID: "session-delete", WorkingDirectory: t.TempDir(), Command: "claude"}
 	if _, err := manager.Create(context.Background(), "create-delete", payload); err != nil {
 		t.Fatal(err)
@@ -481,7 +540,7 @@ func TestManagerDeleteUnknownAndReplayAfterRemoval(t *testing.T) {
 		t.Fatalf("delete tombstone does not explicitly contain history_deleted=false: %s", record.Result)
 	}
 
-	restartedManager := NewManager(store, newTestProcessManager(), "claude", 5)
+	restartedManager := newTestManager(t, store, newTestProcessManager(), "claude", 5)
 	duplicate, err := restartedManager.Delete(ctx, "delete-1", DeletePayload{SessionID: payload.SessionID})
 	if err != nil || duplicate != deleted {
 		t.Fatalf("duplicate Delete result = %+v, %v", duplicate, err)
@@ -494,7 +553,7 @@ func TestManagerDeleteRequiresSessionRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	manager := NewManager(NewStore(database), newTestProcessManager(), "claude", 5)
+	manager := newTestManager(t, NewStore(database), newTestProcessManager(), "claude", 5)
 	for _, sessionID := range []string{"orphan-delete", "entirely-missing"} {
 		_, err := manager.Delete(context.Background(), "delete-"+sessionID, DeletePayload{SessionID: sessionID})
 		var protocolErr *ProtocolError
@@ -515,7 +574,7 @@ func TestManagerDeleteHistoryUsesCurrentBinding(t *testing.T) {
 	defer database.Close()
 	store := NewStore(database)
 	processes := newTestProcessManager()
-	manager := NewManager(store, processes, "claude", 5)
+	manager := newTestManager(t, store, processes, "claude", 5)
 	registry := &fakeSessionRegistry{sessions: make(map[int]string)}
 	manager.SetSessionRegistry(registry)
 	cleaner := &fakeHistoryCleaner{}
@@ -547,7 +606,7 @@ func TestManagerDeleteHistoryFailureCanRetryAndReplay(t *testing.T) {
 	defer database.Close()
 	store := NewStore(database)
 	processes := newTestProcessManager()
-	manager := NewManager(store, processes, "claude", 5)
+	manager := newTestManager(t, store, processes, "claude", 5)
 	registry := &fakeSessionRegistry{sessions: make(map[int]string)}
 	manager.SetSessionRegistry(registry)
 	cleaner := &fakeHistoryCleaner{err: errors.New("history is temporarily locked")}
@@ -615,7 +674,7 @@ func TestManagerDeleteHistoryFailureCanRetryAndReplay(t *testing.T) {
 	if _, err := store.Get(payload.SessionID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("successful history deletion retained the session: %v", err)
 	}
-	replayedManager := NewManager(store, newTestProcessManager(), "claude", 5)
+	replayedManager := newTestManager(t, store, newTestProcessManager(), "claude", 5)
 	replayed, err := replayedManager.Delete(ctx, "delete-history", deletePayload)
 	if err != nil || replayed != deleted {
 		t.Fatalf("replayed Delete result = %+v, %v, want %+v", replayed, err, deleted)
@@ -707,6 +766,17 @@ func (e *managerEvents) snapshot() []managerEvent {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]managerEvent(nil), e.events...)
+}
+
+func newTestManager(t *testing.T, store *Store, processes ProcessManager, command string, maxSessions int) *Manager {
+	t.Helper()
+	manager := NewManager(store, processes, command, maxSessions)
+	validator, err := workspace.NewValidator([]string{os.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.SetWorkspaceValidator(validator)
+	return manager
 }
 
 type testStart struct {

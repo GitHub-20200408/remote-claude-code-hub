@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
+	"github.com/remote-claude-code-hub/control-plane/internal/workspace"
 )
 
 type Gateway interface {
@@ -31,10 +32,9 @@ type APIError struct {
 func (e *APIError) Error() string { return e.Message }
 
 type CreateRequest struct {
-	HostID           string `json:"host_id"`
-	WorkspaceID      string `json:"workspace_id,omitempty"`
-	Name             string `json:"name"`
-	WorkingDirectory string `json:"working_directory"`
+	HostID      string `json:"host_id"`
+	WorkspaceID string `json:"workspace_id"`
+	Name        string `json:"name"`
 }
 
 type createPayload struct {
@@ -82,12 +82,13 @@ type listResultEvent struct {
 type Manager struct {
 	store           *Store
 	hosts           *host.Manager
+	workspaces      *workspace.Manager
 	gateway         Gateway
 	terminalGateway TerminalGateway
 }
 
-func NewManager(store *Store, hosts *host.Manager) *Manager {
-	return &Manager{store: store, hosts: hosts}
+func NewManager(store *Store, hosts *host.Manager, workspaces *workspace.Manager) *Manager {
+	return &Manager{store: store, hosts: hosts, workspaces: workspaces}
 }
 
 func (m *Manager) SetGateway(gateway Gateway) {
@@ -108,31 +109,28 @@ func (m *Manager) Create(ctx context.Context, requestID string, request CreateRe
 			return Session{}, err
 		}
 	}
-	if request.HostID == "" || request.Name == "" || request.WorkingDirectory == "" {
-		return Session{}, apiError(http.StatusBadRequest, "INVALID_REQUEST", "host_id, name, and working_directory are required")
+	if request.HostID == "" || request.Name == "" || request.WorkspaceID == "" {
+		return Session{}, apiError(http.StatusBadRequest, "INVALID_REQUEST", "host_id, name, and workspace_id are required")
 	}
-	currentHost, err := m.hosts.Get(request.HostID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Session{}, apiError(http.StatusNotFound, "HOST_NOT_FOUND", "host does not exist")
-	}
+	currentWorkspace, err := m.getWorkspace(request.HostID, request.WorkspaceID)
 	if err != nil {
 		return Session{}, err
 	}
-	if currentHost.Status != host.StatusOnline || m.gateway == nil {
-		return Session{}, apiError(http.StatusConflict, "HOST_OFFLINE", "host is not online")
+	if err := m.requireOnline(currentWorkspace.HostID); err != nil {
+		return Session{}, err
 	}
 	if requestID == "" {
 		requestID = newID("req")
 	}
 	now := time.Now().UTC()
 	created := Session{
-		ID: newID("session"), RequestID: requestID, HostID: request.HostID, WorkspaceID: request.WorkspaceID,
-		Name: request.Name, State: StateCreating, WorkingDirectory: request.WorkingDirectory, CreatedAt: now, UpdatedAt: now,
+		ID: newID("session"), RequestID: requestID, HostID: currentWorkspace.HostID, WorkspaceID: currentWorkspace.ID,
+		Name: request.Name, State: StateCreating, WorkingDirectory: currentWorkspace.Path, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := m.store.Create(created); err != nil {
 		return Session{}, err
 	}
-	response, err := m.gateway.SendCommand(ctx, requestID, request.HostID, "session.create", "session.create.accepted", createPayload{
+	response, err := m.gateway.SendCommand(ctx, requestID, currentWorkspace.HostID, "session.create", "session.create.accepted", createPayload{
 		SessionID: created.ID, WorkspaceID: created.WorkspaceID, WorkingDirectory: created.WorkingDirectory, Command: "claude",
 	})
 	if err != nil {
@@ -187,6 +185,9 @@ func (m *Manager) Restart(ctx context.Context, requestID, sessionID string) (Ses
 		return Session{}, err
 	}
 	if current.State == StateRunning && requestID != "" {
+		if err := m.validateWorkspace(ctx, current); err != nil {
+			return Session{}, err
+		}
 		response, err := m.gateway.SendCommand(ctx, requestID, current.HostID, "session.restart", "session.restart.accepted", map[string]string{"session_id": sessionID})
 		if err != nil {
 			return Session{}, agentCommandError(err)
@@ -200,7 +201,7 @@ func (m *Manager) Restart(ctx context.Context, requestID, sessionID string) (Ses
 	if current.State != StateStopped && current.State != StateExited && current.State != StateFailed {
 		return Session{}, apiError(http.StatusConflict, "SESSION_NOT_RESTARTABLE", "only stopped, exited, or failed sessions can be restarted")
 	}
-	if err := m.requireOnline(current.HostID); err != nil {
+	if err := m.validateWorkspace(ctx, current); err != nil {
 		return Session{}, err
 	}
 	if requestID == "" {
@@ -303,6 +304,44 @@ func newID(prefix string) string {
 		return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
 	}
 	return prefix + "_" + hex.EncodeToString(data)
+}
+
+func (m *Manager) getWorkspace(hostID, workspaceID string) (workspace.Workspace, error) {
+	if m.workspaces == nil {
+		return workspace.Workspace{}, apiError(http.StatusNotFound, "WORKSPACE_NOT_FOUND", "workspace does not exist")
+	}
+	current, err := m.workspaces.Get(workspaceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workspace.Workspace{}, apiError(http.StatusNotFound, "WORKSPACE_NOT_FOUND", "workspace does not exist")
+	}
+	if err != nil {
+		return workspace.Workspace{}, err
+	}
+	if current.HostID != hostID {
+		return workspace.Workspace{}, apiError(http.StatusConflict, "WORKSPACE_HOST_MISMATCH", "workspace does not belong to the requested host")
+	}
+	if !current.Valid() {
+		return workspace.Workspace{}, apiError(http.StatusConflict, "WORKSPACE_INVALID", "workspace has not passed validation")
+	}
+	return current, nil
+}
+
+func (m *Manager) validateWorkspace(ctx context.Context, current Session) error {
+	if m.workspaces == nil || current.WorkspaceID == "" {
+		return apiError(http.StatusNotFound, "WORKSPACE_NOT_FOUND", "workspace does not exist")
+	}
+	validated, err := m.workspaces.Validate(ctx, current.WorkspaceID)
+	if err != nil {
+		var workspaceErr *workspace.APIError
+		if errors.As(err, &workspaceErr) {
+			return apiError(workspaceErr.Status, workspaceErr.Code, workspaceErr.Message)
+		}
+		return err
+	}
+	if validated.HostID != current.HostID {
+		return apiError(http.StatusConflict, "WORKSPACE_HOST_MISMATCH", "workspace does not belong to the session host")
+	}
+	return nil
 }
 
 func (m *Manager) requireOnline(hostID string) error {

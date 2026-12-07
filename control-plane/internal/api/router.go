@@ -6,17 +6,24 @@ import (
 	"github.com/remote-claude-code-hub/control-plane/internal/api/handler"
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
+	"github.com/remote-claude-code-hub/control-plane/internal/workspace"
 )
 
-func NewRouter(hosts *host.Manager, sessions *session.Manager, agentHandler, terminalHandler http.Handler) http.Handler {
+func NewRouter(hosts *host.Manager, workspaces *workspace.Manager, sessions *session.Manager, agentHandler, terminalHandler http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	health := handler.Health("control-plane")
 	hostHandler := handler.NewHostHandler(hosts)
+	workspaceHandler := handler.NewWorkspaceHandler(workspaces)
 	sessionHandler := handler.NewSessionHandler(sessions)
 	mux.Handle("GET /health", health)
 	mux.Handle("GET /api/v1/health", health)
 	mux.HandleFunc("GET /api/v1/hosts", hostHandler.List)
 	mux.HandleFunc("GET /api/v1/hosts/{host_id}", hostHandler.Get)
+	mux.HandleFunc("GET /api/v1/hosts/{host_id}/workspaces", workspaceHandler.List)
+	mux.HandleFunc("POST /api/v1/hosts/{host_id}/workspaces", workspaceHandler.Create)
+	mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}", workspaceHandler.Get)
+	mux.HandleFunc("DELETE /api/v1/workspaces/{workspace_id}", workspaceHandler.Delete)
+	mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/validate", workspaceHandler.Validate)
 	mux.HandleFunc("GET /api/v1/sessions", sessionHandler.List)
 	mux.HandleFunc("POST /api/v1/sessions", sessionHandler.Create)
 	mux.HandleFunc("GET /api/v1/sessions/{session_id}", sessionHandler.Get)

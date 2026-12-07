@@ -20,6 +20,7 @@ import (
 	"github.com/remote-claude-code-hub/runtime-agent/internal/session"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/storage"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/terminal"
+	"github.com/remote-claude-code-hub/runtime-agent/internal/workspace"
 	"github.com/remote-claude-code-hub/runtime-agent/pkg/logger"
 )
 
@@ -54,10 +55,15 @@ func run(configPath string) error {
 	if err != nil {
 		return err
 	}
+	workspaceValidator, err := workspace.NewValidator(cfg.Workspace.AllowedDirectories)
+	if err != nil {
+		return fmt.Errorf("configure workspace validator: %w", err)
+	}
 	sessionManager := session.NewManager(session.NewStore(database), processManager, "claude", cfg.Session.MaxSessions)
 	sessionManager.SetTerminalManager(terminalManager)
 	sessionManager.SetHistoryCleaner(history.NewCleaner(historyRoot))
 	sessionManager.SetSessionRegistry(history.NewSessionRegistry(historyRoot))
+	sessionManager.SetWorkspaceValidator(workspaceValidator)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -74,9 +80,10 @@ func run(configPath string) error {
 		}
 		webSocketManager := connection.NewWebSocketManager(connection.Config{
 			URL: cfg.ControlPlane.URL, Token: token, AgentID: cfg.Agent.ID, AgentVersion: "0.1.0",
-			Hostname: hostname, OS: stdruntime.GOOS, Architecture: stdruntime.GOARCH, Capabilities: []string{"session", "terminal"},
+			Hostname: hostname, OS: stdruntime.GOOS, Architecture: stdruntime.GOARCH, Capabilities: []string{"session", "terminal", "workspace"},
 		}, log)
 		webSocketManager.SetSessionManager(sessionManager)
+		webSocketManager.SetWorkspaceManager(workspaceValidator)
 		sessionManager.SetEventSink(webSocketManager)
 		sessionManager.SetTerminalEventSink(webSocketManager)
 		connectionManager = webSocketManager

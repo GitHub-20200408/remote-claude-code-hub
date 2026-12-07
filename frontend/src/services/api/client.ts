@@ -10,6 +10,23 @@ export interface Host {
   registered_at: string
 }
 
+export interface Workspace {
+  id: string
+  host_id: string
+  name: string
+  path: string
+  created_at: string
+  updated_at: string
+  last_validated_at?: string
+  last_validation_error?: string
+  last_used_at?: string
+}
+
+export interface CreateWorkspaceRequest {
+  name: string
+  path: string
+}
+
 export type SessionState =
   | 'creating'
   | 'running'
@@ -37,7 +54,7 @@ export interface Session {
 export interface CreateSessionRequest {
   host_id: string
   name: string
-  working_directory: string
+  workspace_id: string
 }
 
 interface APIErrorBody {
@@ -70,6 +87,39 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function listHosts(signal?: AbortSignal): Promise<Host[]> {
   return request<Host[]>('/hosts', { signal })
+}
+
+export function listWorkspaces(hostId: string, signal?: AbortSignal): Promise<Workspace[]> {
+  return request<Workspace[]>(`/hosts/${encodeURIComponent(hostId)}/workspaces`, { signal })
+}
+
+export function createWorkspace(hostId: string, input: CreateWorkspaceRequest): Promise<Workspace> {
+  return request<Workspace>(`/hosts/${encodeURIComponent(hostId)}/workspaces`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': requestID(),
+    },
+    body: JSON.stringify(input),
+  })
+}
+
+export function getWorkspace(workspaceId: string, signal?: AbortSignal): Promise<Workspace> {
+  return request<Workspace>(`/workspaces/${encodeURIComponent(workspaceId)}`, { signal })
+}
+
+export function deleteWorkspace(workspaceId: string): Promise<void> {
+  return request<void>(`/workspaces/${encodeURIComponent(workspaceId)}`, {
+    method: 'DELETE',
+    headers: { 'Idempotency-Key': requestID() },
+  })
+}
+
+export function validateWorkspace(workspaceId: string): Promise<Workspace> {
+  return request<Workspace>(`/workspaces/${encodeURIComponent(workspaceId)}/validate`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': requestID() },
+  })
 }
 
 export function listSessions(signal?: AbortSignal): Promise<Session[]> {

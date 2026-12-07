@@ -1,7 +1,7 @@
 import { Icon, type IconName } from '../common/Icon'
 import { Button } from '../ui/Button'
 
-export type AppView = 'home' | 'sessions' | 'hosts' | 'terminal' | 'general' | 'security' | 'about'
+export type AppView = 'home' | 'sessions' | 'hosts' | 'workspaces' | 'terminal' | 'general' | 'security' | 'about'
 
 interface SidebarProps {
   collapsed: boolean
@@ -16,6 +16,7 @@ const mainItems: Array<{ id: AppView; label: string; icon: IconName }> = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'sessions', label: 'Sessions', icon: 'sessions' },
   { id: 'hosts', label: 'Hosts', icon: 'hosts' },
+  { id: 'workspaces', label: 'Workspaces', icon: 'workspaces' },
 ]
 
 const settingsItems: Array<{ id: AppView; label: string; icon: IconName }> = [
@@ -67,11 +68,6 @@ export function Sidebar({ collapsed, mobileOpen, view, onCollapse, onClose, onNa
         <div className="nav-group">
           <span className="nav-section-label">Main</span>
           <ul>{mainItems.map(renderItem)}</ul>
-          <div className="nav-item is-disabled" aria-disabled="true" title="Workspaces 将在 Phase 5 提供">
-            <Icon name="workspaces" size={19} />
-            <span className="nav-label">Workspaces</span>
-            <span className="nav-badge">Phase 5</span>
-          </div>
         </div>
         <div className="nav-group">
           <span className="nav-section-label">Settings</span>

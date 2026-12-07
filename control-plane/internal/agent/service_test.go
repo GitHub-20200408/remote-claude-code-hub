@@ -14,6 +14,7 @@ import (
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
 	"github.com/remote-claude-code-hub/control-plane/internal/storage/sqlite"
+	"github.com/remote-claude-code-hub/control-plane/internal/workspace"
 	"github.com/remote-claude-code-hub/control-plane/pkg/logger"
 )
 
@@ -127,7 +128,7 @@ func TestServiceRoutesSessionCreateCommand(t *testing.T) {
 		_ = conn.WriteJSON(accepted)
 	}()
 	created, err := service.sessions.Create(context.Background(), "http-request-1", session.CreateRequest{
-		HostID: "agent-test", Name: "Demo", WorkingDirectory: "/data/demo",
+		HostID: "agent-test", Name: "Demo", WorkspaceID: "workspace-test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -149,8 +150,21 @@ func newTestService(t *testing.T) *Service {
 	}
 	t.Cleanup(func() { database.Close() })
 	hosts := host.NewManager(database)
-	sessions := session.NewManager(session.NewStore(database), hosts)
+	if _, err := hosts.Register(host.Registration{AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	workspaceStore := workspace.NewStore(database)
+	if err := workspaceStore.Create(workspace.Workspace{
+		ID: "workspace-test", HostID: "agent-test", Name: "Demo", Path: "/data/demo",
+		CreatedAt: now, UpdatedAt: now, LastValidatedAt: &now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workspaces := workspace.NewManager(workspaceStore, hosts)
+	sessions := session.NewManager(session.NewStore(database), hosts, workspaces)
 	service := NewService(log, hosts, "test-secret", sessions)
+	workspaces.SetGateway(service)
 	service.heartbeatTimeout = time.Second
 	return service
 }

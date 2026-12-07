@@ -2,10 +2,10 @@
 
 ## Create
 
-1. A client posts `host_id`, `name`, optional `workspace_id`, and `working_directory` to `/api/v1/sessions`.
-2. Control Plane validates that the Host exists and is online. An optional `Idempotency-Key` returns the existing Session on retry.
-3. Control Plane generates `session_id` and a command `request_id`, then persists `creating` before dispatch.
-4. Runtime Agent validates the fixed `claude` logical command, working directory, environment restrictions, and Session limit.
+1. A client posts `host_id`, `name`, and `workspace_id` to `/api/v1/sessions`; arbitrary `working_directory` input is rejected.
+2. Control Plane validates Workspace ownership and validation status, resolves its canonical path, and verifies that the Host is online. An optional `Idempotency-Key` returns the existing Session on retry.
+3. Control Plane generates `session_id` and a command `request_id`, then persists `creating` with the Workspace canonical path before dispatch.
+4. Runtime Agent validates the fixed `claude` logical command, environment restrictions, Session limit, and the Workspace path against its own canonical-path, permission, symlink, sensitive-path, and allow-list checks.
 5. Agent checks its persistent command record and existing Session before starting anything. Duplicate requests return the saved accepted result.
 6. Agent generates and persists the initial Claude UUID with the Session before process startup. Process Manager starts the administrator-configured executable with `--session-id <uuid>`; arbitrary client arguments are rejected. Administrator args that override session identity or resume behavior (`--session-id`, `--resume`, `--continue`, and `--fork-session`) are rejected at startup. The stored UUID represents the currently active Claude conversation and can change when the user resumes another conversation inside Claude Code.
 7. Agent persists `running`, saves the accepted command result, returns `session.create.accepted`, and emits `session.started` with the process ID.
@@ -25,7 +25,7 @@ Repeated stop requests return the saved result. Terminal states are safe to stop
 
 ## Restart
 
-A stopped, exited, or failed Session can be reopened through `POST /api/v1/sessions/{id}/restart`. Control Plane resets the old process and exit fields, closes existing Browser attachments, and sends `session.restart` with the request ID. The Agent closes the old Terminal stream and starts `claude --resume <uuid>` in the same working directory with the Session's last confirmed active Claude UUID. It saves the accepted command result and emits `session.started` with the new process ID.
+A stopped, exited, or failed Session can be reopened through `POST /api/v1/sessions/{id}/restart`. Control Plane first revalidates the Workspace through the Agent, then resets the old process and exit fields, closes existing Browser attachments, and sends `session.restart` with the request ID. The Agent revalidates the stored working directory before starting a replacement, closes the old Terminal stream, and starts `claude --resume <uuid>` with the Session's last confirmed active Claude UUID. Validation failure starts no process and does not reset the Session to `running`. On success, the Agent saves the accepted command result and emits `session.started` with the new process ID.
 
 Restart resumes the same Claude task in a new process and Terminal stream. It never generates a replacement UUID or uses `--fork-session`. It does not reconstruct terminal output that was destroyed by Stop. The Browser creates a fresh connection with sequence zero, and the new Agent stream starts at sequence 1 with `reset=true`.
 
@@ -53,4 +53,4 @@ Agent restart normalizes active local records to `unknown` before recovery. A Te
 
 ## Out of scope
 
-Production tmux lifecycle, Terminal input/output, bounded replay, resize, and restart reattachment are implemented. Workspace allow-list enforcement, full user identity, and structured Chat events remain later phases.
+Production tmux lifecycle, Terminal input/output, bounded replay, resize, restart reattachment, and Workspace allow-list enforcement are implemented. Full user identity and structured Chat events remain later phases.
