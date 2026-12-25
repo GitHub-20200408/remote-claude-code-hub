@@ -83,6 +83,19 @@ func TestDecodeEventIgnoresPermissionDeniedStringMessage(t *testing.T) {
 	}
 }
 
+func TestDecodeEventMapsAssistantStringMessage(t *testing.T) {
+	const text = "Claude requested permissions to write to /tmp/tracked.txt, but you haven't granted it yet."
+	input := []byte(`{"type":"assistant","session_id":"` + testClaudeSessionID + `","message":"` + text + `"}`)
+	events, err := decodeEvent(input, "session-1", testClaudeSessionID)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("decode assistant string message = %#v, %v", events, err)
+	}
+	assistant, ok := events[0].Payload.(AssistantMessage)
+	if events[0].Type != EventAssistantMessage || !ok || assistant.MessageID == "" || assistant.BlockIndex != 0 || assistant.Text != text {
+		t.Fatalf("assistant string payload = %#v", events[0])
+	}
+}
+
 func TestChatInputIsBounded(t *testing.T) {
 	oversized := bytes.Repeat([]byte{' '}, maxEventBytes+1)
 	if _, err := decodeEvent(oversized, "session-1", testClaudeSessionID); err == nil {

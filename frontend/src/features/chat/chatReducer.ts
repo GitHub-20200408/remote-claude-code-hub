@@ -33,6 +33,7 @@ export interface ToolChatItem {
   name: string
   input: unknown
   result?: ToolResultPayload
+  interrupted?: boolean
   timestamp: string
 }
 
@@ -201,10 +202,16 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             ? false
             : state.generating,
       }
-    case 'error':
+    case 'error': {
+      const fatal = !event.payload.retryable
+      const items = fatal
+        ? state.items.map((item) => item.kind === 'tool' && !item.result ? { ...item, interrupted: true } : item)
+        : state.items
       return {
         ...next,
-        items: [...state.items, {
+        generating: fatal ? false : state.generating,
+        status: fatal ? 'error' : state.status,
+        items: [...items, {
           kind: 'error',
           id: `error:${event.event_id}`,
           code: event.payload.code,
@@ -213,6 +220,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           timestamp: event.timestamp,
         }],
       }
+    }
     case 'completed':
       return { ...next, generating: false, completion: event.payload }
     case 'command_result': {

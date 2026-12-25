@@ -88,7 +88,16 @@ func decodeEvent(data []byte, sessionID, expectedClaudeSessionID string) ([]Even
 		}
 		var body wireBody
 		if err := json.Unmarshal(message.Message, &body); err != nil {
-			return nil, err
+			var text string
+			if stringErr := json.Unmarshal(message.Message, &text); stringErr != nil {
+				return nil, err
+			}
+			if text == "" {
+				return nil, nil
+			}
+			return []Event{newEvent(EventAssistantMessage, AssistantMessage{
+				MessageID: newEventID(), BlockIndex: 0, Text: text,
+			})}, nil
 		}
 		blocks, err := contentBlocks(message.Message)
 		if err != nil {

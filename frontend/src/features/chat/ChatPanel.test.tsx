@@ -196,6 +196,36 @@ describe('ChatPanel generation controls', () => {
     expect(chat.dispose).not.toHaveBeenCalled()
     expect(registerDispose).toHaveBeenCalledWith(expect.any(Function))
   })
+  it('clears generation controls and interrupts unresolved tools on fatal protocol errors', async () => {
+    await renderPanel()
+    await emit({
+      sequence: 2,
+      event_id: 'tool-call-1',
+      session_id: 'session-1',
+      type: 'tool_call',
+      timestamp: '2026-12-07T10:00:01Z',
+      payload: {
+        message_id: 'message-1', block_index: 0, tool_use_id: 'tool-1',
+        name: 'Edit', input: { file_path: '/workspace/demo.ts' },
+      },
+    })
+    expect(container.textContent).toContain('Running')
+    expect(container.textContent).toContain('Stop generating')
+
+    await emit({
+      sequence: 3,
+      event_id: 'protocol-error-1',
+      session_id: 'session-1',
+      type: 'error',
+      timestamp: '2026-12-07T10:00:02Z',
+      payload: { code: 'CHAT_PROTOCOL_ERROR', message: 'invalid assistant message', retryable: false },
+    })
+
+    expect(container.textContent).toContain('Interrupted')
+    expect(container.textContent).toContain('CHAT_PROTOCOL_ERROR')
+    expect(container.textContent).not.toContain('Claude is generating')
+    expect(container.textContent).not.toContain('Stop generating')
+  })
 })
 
 describe('ChatPanel slash commands', () => {

@@ -44,6 +44,24 @@ describe('chat transcript', () => {
     expect(markup).not.toContain('<script>')
   })
 
+  it('labels unresolved tools as interrupted instead of running after a fatal error', () => {
+    const tool: ToolChatItem = {
+      kind: 'tool',
+      id: 'tool-1',
+      messageId: 'message-1',
+      blockIndex: 1,
+      toolUseId: 'tool-use-1',
+      name: 'Edit',
+      input: { file_path: '/workspace/demo.ts' },
+      interrupted: true,
+      timestamp: '2026-12-07T10:00:01Z',
+    }
+    const markup = renderToStaticMarkup(<ChatTranscript items={[tool]} />)
+
+    expect(markup).toContain('Interrupted')
+    expect(markup).not.toContain('Running')
+  })
+
   it('renders typed model, session usage and rewind results without inventing limits', () => {
     const commandItems: CommandResultChatItem[] = [
       {

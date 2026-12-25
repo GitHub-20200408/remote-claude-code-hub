@@ -136,6 +136,43 @@ describe('chat reducer', () => {
     expect(completed.completion).toMatchObject({ subtype: 'success', duration_ms: 1250, num_turns: 1 })
   })
 
+  it('ends generation and interrupts unresolved tools after a fatal Chat error', () => {
+    const state = apply(undefined,
+      user(1),
+      toolCall(2, 0, 'tool-running'),
+      toolCall(3, 1, 'tool-finished'),
+      toolResult(4, 'tool-finished', 'done'),
+      {
+        ...base,
+        sequence: 5,
+        event_id: 'protocol-error',
+        type: 'error',
+        payload: { code: 'CHAT_PROTOCOL_ERROR', message: 'invalid assistant message', retryable: false },
+      },
+    )
+    const tools = state.items.filter((item): item is ToolChatItem => item.kind === 'tool')
+
+    expect(state.generating).toBe(false)
+    expect(state.status).toBe('error')
+    expect(tools[0].interrupted).toBe(true)
+    expect(tools[1].interrupted).toBeUndefined()
+    expect(tools[1].result?.content).toBe('done')
+    expect(state.items.at(-1)).toMatchObject({ kind: 'error', code: 'CHAT_PROTOCOL_ERROR' })
+  })
+
+  it('keeps tracking generation for retryable turn errors until completion arrives', () => {
+    const state = apply(undefined, user(1), {
+      ...base,
+      sequence: 2,
+      event_id: 'turn-error',
+      type: 'error',
+      payload: { code: 'CHAT_TURN_FAILED', message: 'turn failed', retryable: true },
+    })
+
+    expect(state.generating).toBe(true)
+    expect(state.status).not.toBe('error')
+  })
+
   it('stores command results, real model changes and Claude checkpoint IDs', () => {
     const checkpointId = '7c4f82a6-ef8b-4a25-a77f-2f1d3931d790'
     const state = apply(undefined,

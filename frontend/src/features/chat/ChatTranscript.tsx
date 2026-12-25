@@ -173,10 +173,10 @@ export function ChatTranscript({ items }: { items: ChatItem[] }) {
         if (item.kind === 'tool') {
           return (
             <li className="chat-message is-tool" key={item.id}>
-              <details className={`chat-tool${item.result?.is_error ? ' is-error' : ''}`}>
+              <details className={`chat-tool${item.result?.is_error || (!item.result && item.interrupted) ? ' is-error' : ''}`}>
                 <summary>
                   <span>{item.name}</span>
-                  <small>{item.result ? (item.result.is_error ? 'Error' : 'Result') : 'Running'}</small>
+                  <small>{item.result ? (item.result.is_error ? 'Error' : 'Result') : item.interrupted ? 'Interrupted' : 'Running'}</small>
                 </summary>
                 <div className="chat-tool-section">
                   <strong>Input</strong>
