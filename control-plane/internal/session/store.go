@@ -15,10 +15,13 @@ func NewStore(db *sql.DB) *Store {
 }
 
 func (s *Store) Create(session Session) error {
+	if session.Mode == "" {
+		session.Mode = ModeTerminal
+	}
 	_, err := s.db.Exec(`INSERT INTO sessions (
-		id, request_id, host_id, workspace_id, name, state, working_directory, created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, session.ID, session.RequestID, session.HostID, nullableString(session.WorkspaceID),
-		session.Name, session.State, session.WorkingDirectory, formatTime(session.CreatedAt), formatTime(session.UpdatedAt))
+		id, request_id, host_id, workspace_id, name, mode, state, working_directory, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, session.ID, session.RequestID, session.HostID, nullableString(session.WorkspaceID),
+		session.Name, session.Mode, session.State, session.WorkingDirectory, formatTime(session.CreatedAt), formatTime(session.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("insert session: %w", err)
 	}
@@ -26,19 +29,19 @@ func (s *Store) Create(session Session) error {
 }
 
 func (s *Store) Get(id string) (Session, error) {
-	row := s.db.QueryRow(`SELECT id, request_id, host_id, workspace_id, name, state, working_directory,
+	row := s.db.QueryRow(`SELECT id, request_id, host_id, workspace_id, name, mode, state, working_directory,
 		process_id, exit_code, created_at, updated_at, exited_at FROM sessions WHERE id = ?`, id)
 	return scanSession(row)
 }
 
 func (s *Store) GetByRequestID(requestID string) (Session, error) {
-	row := s.db.QueryRow(`SELECT id, request_id, host_id, workspace_id, name, state, working_directory,
+	row := s.db.QueryRow(`SELECT id, request_id, host_id, workspace_id, name, mode, state, working_directory,
 		process_id, exit_code, created_at, updated_at, exited_at FROM sessions WHERE request_id = ?`, requestID)
 	return scanSession(row)
 }
 
 func (s *Store) List() ([]Session, error) {
-	rows, err := s.db.Query(`SELECT id, request_id, host_id, workspace_id, name, state, working_directory,
+	rows, err := s.db.Query(`SELECT id, request_id, host_id, workspace_id, name, mode, state, working_directory,
 		process_id, exit_code, created_at, updated_at, exited_at FROM sessions ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -68,19 +71,30 @@ func (s *Store) ResetForStart(id string) error {
 	return err
 }
 
+func (s *Store) ApplySwitchResult(id string, mode Mode, state State, processID *int) error {
+	now := time.Now().UTC()
+	var exitedAt any
+	if state == StateStopped || state == StateExited || state == StateFailed {
+		exitedAt = formatTime(now)
+	}
+	_, err := s.db.Exec(`UPDATE sessions SET mode = ?, state = ?, process_id = ?, exit_code = NULL,
+		updated_at = ?, exited_at = ? WHERE id = ?`, mode, state, processID, formatTime(now), exitedAt, id)
+	return err
+}
+
 func (s *Store) Delete(id string) error {
 	_, err := s.db.Exec("DELETE FROM sessions WHERE id = ?", id)
 	return err
 }
 
-func (s *Store) UpdateAgentState(hostID, id string, state State, processID, exitCode *int) error {
+func (s *Store) UpdateAgentState(hostID, id string, state State, mode Mode, processID, exitCode *int) error {
 	var exitedAt any
 	if state == StateStopped || state == StateExited || state == StateFailed {
 		exitedAt = formatTime(time.Now().UTC())
 	}
-	result, err := s.db.Exec(`UPDATE sessions SET state = ?, process_id = COALESCE(?, process_id),
+	result, err := s.db.Exec(`UPDATE sessions SET state = ?, mode = COALESCE(?, mode), process_id = COALESCE(?, process_id),
 		exit_code = COALESCE(?, exit_code), updated_at = ?, exited_at = COALESCE(?, exited_at) WHERE id = ? AND host_id = ?`,
-		state, processID, exitCode, formatTime(time.Now().UTC()), exitedAt, id, hostID)
+		state, nullableMode(mode), processID, exitCode, formatTime(time.Now().UTC()), exitedAt, id, hostID)
 	if err != nil {
 		return err
 	}
@@ -107,8 +121,8 @@ func (s *Store) Reconcile(hostID string, agentSessions []AgentState) error {
 		if agentSession.State == StateStopped || agentSession.State == StateExited || agentSession.State == StateFailed {
 			exitedAt = formatTime(time.Now().UTC())
 		}
-		_, err := tx.Exec(`UPDATE sessions SET state = ?, process_id = ?, exit_code = ?, updated_at = ?, exited_at = COALESCE(?, exited_at) WHERE id = ? AND host_id = ?`,
-			agentSession.State, agentSession.ProcessID, agentSession.ExitCode, formatTime(time.Now().UTC()), exitedAt, agentSession.SessionID, hostID)
+		_, err := tx.Exec(`UPDATE sessions SET state = ?, mode = COALESCE(?, mode), process_id = ?, exit_code = ?, updated_at = ?, exited_at = COALESCE(?, exited_at) WHERE id = ? AND host_id = ?`,
+			agentSession.State, nullableMode(agentSession.Mode), agentSession.ProcessID, agentSession.ExitCode, formatTime(time.Now().UTC()), exitedAt, agentSession.SessionID, hostID)
 		if err != nil {
 			return err
 		}
@@ -158,7 +172,7 @@ func scanSession(row rowScanner) (Session, error) {
 	var workspaceID sql.NullString
 	var createdAt, updatedAt string
 	var exitedAt sql.NullString
-	if err := row.Scan(&current.ID, &current.RequestID, &current.HostID, &workspaceID, &current.Name, &current.State,
+	if err := row.Scan(&current.ID, &current.RequestID, &current.HostID, &workspaceID, &current.Name, &current.Mode, &current.State,
 		&current.WorkingDirectory, &current.ProcessID, &current.ExitCode, &createdAt, &updatedAt, &exitedAt); err != nil {
 		return Session{}, err
 	}
@@ -187,6 +201,13 @@ func formatTime(value time.Time) string {
 }
 
 func nullableString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func nullableMode(value Mode) any {
 	if value == "" {
 		return nil
 	}

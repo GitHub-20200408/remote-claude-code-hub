@@ -58,6 +58,24 @@ func (h *SessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	writeSessionResponse(w, http.StatusAccepted, created)
 }
 
+func (h *SessionHandler) SwitchMode(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Mode session.Mode `json:"mode"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*1024))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeSessionResponse(w, http.StatusBadRequest, map[string]string{"error": "INVALID_REQUEST"})
+		return
+	}
+	switched, err := h.sessions.SwitchMode(r.Context(), r.Header.Get("Idempotency-Key"), r.PathValue("session_id"), request.Mode)
+	if err != nil {
+		writeSessionError(w, err)
+		return
+	}
+	writeSessionResponse(w, http.StatusOK, switched)
+}
+
 func (h *SessionHandler) Restart(w http.ResponseWriter, r *http.Request) {
 	restarted, err := h.sessions.Restart(r.Context(), r.Header.Get("Idempotency-Key"), r.PathValue("session_id"))
 	if err != nil {

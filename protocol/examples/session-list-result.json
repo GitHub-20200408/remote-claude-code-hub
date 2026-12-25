@@ -8,6 +8,7 @@
       {
         "session_id": "session_001",
         "state": "running",
+        "mode": "terminal",
         "process_id": 1234,
         "working_directory": "/data/projects/demo",
         "exit_code": null

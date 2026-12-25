@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "chat/attach.schema.json",
+  "title": "Chat Attach",
+  "allOf": [{ "$ref": "../common/envelope.schema.json" }],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": { "const": "chat.attach" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "after_sequence"],
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "after_sequence": { "type": "integer", "minimum": 0 },
+        "token": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

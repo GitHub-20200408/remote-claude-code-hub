@@ -15,8 +15,11 @@ func NewStore(db *sql.DB) *Store {
 }
 
 func (s *Store) Create(session Session) error {
-	_, err := s.db.Exec(`INSERT INTO sessions (id, workspace_id, state, working_directory, claude_session_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, session.ID, nullableString(session.WorkspaceID), session.State,
+	if session.Mode == "" {
+		session.Mode = ModeTerminal
+	}
+	_, err := s.db.Exec(`INSERT INTO sessions (id, workspace_id, mode, state, working_directory, claude_session_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, session.ID, nullableString(session.WorkspaceID), session.Mode, session.State,
 		session.WorkingDirectory, session.ClaudeSessionID, formatTime(session.CreatedAt), formatTime(session.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("insert local session: %w", err)
@@ -25,13 +28,13 @@ func (s *Store) Create(session Session) error {
 }
 
 func (s *Store) Get(id string) (Session, error) {
-	row := s.db.QueryRow(`SELECT id, workspace_id, state, working_directory, claude_session_id, claude_sync_error, process_id, exit_code,
+	row := s.db.QueryRow(`SELECT id, workspace_id, mode, state, working_directory, claude_session_id, claude_sync_error, process_id, exit_code,
 		created_at, updated_at, exited_at FROM sessions WHERE id = ?`, id)
 	return scanSession(row)
 }
 
 func (s *Store) List() ([]Session, error) {
-	rows, err := s.db.Query(`SELECT id, workspace_id, state, working_directory, claude_session_id, claude_sync_error, process_id, exit_code,
+	rows, err := s.db.Query(`SELECT id, workspace_id, mode, state, working_directory, claude_session_id, claude_sync_error, process_id, exit_code,
 		created_at, updated_at, exited_at FROM sessions ORDER BY created_at`)
 	if err != nil {
 		return nil, err
@@ -96,6 +99,12 @@ func (s *Store) ResetForStart(id string) error {
 	return err
 }
 
+func (s *Store) ResetForModeSwitch(id string, mode Mode) error {
+	_, err := s.db.Exec(`UPDATE sessions SET mode = ?, state = 'creating', process_id = NULL, exit_code = NULL,
+		claude_sync_error = '', updated_at = ?, exited_at = NULL WHERE id = ?`, mode, formatTime(time.Now().UTC()), id)
+	return err
+}
+
 func (s *Store) DeleteWithCommand(id string, record CommandRecord) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -140,7 +149,7 @@ func scanSession(row rowScanner) (Session, error) {
 	var workspaceID sql.NullString
 	var createdAt, updatedAt string
 	var exitedAt sql.NullString
-	if err := row.Scan(&current.ID, &workspaceID, &current.State, &current.WorkingDirectory, &current.ClaudeSessionID, &current.ClaudeSyncError,
+	if err := row.Scan(&current.ID, &workspaceID, &current.Mode, &current.State, &current.WorkingDirectory, &current.ClaudeSessionID, &current.ClaudeSyncError,
 		&current.ProcessID, &current.ExitCode, &createdAt, &updatedAt, &exitedAt); err != nil {
 		return Session{}, err
 	}

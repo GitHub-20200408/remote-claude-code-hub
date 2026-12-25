@@ -2,7 +2,9 @@ package host
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -33,6 +35,20 @@ type Registration struct {
 	OS           string
 	Architecture string
 }
+
+type DeletionSummary struct {
+	Sessions   int `json:"sessions"`
+	Workspaces int `json:"workspaces"`
+	ChatEvents int `json:"chat_events"`
+}
+
+type APIError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *APIError) Error() string { return e.Message }
 
 type Manager struct {
 	db               *sql.DB
@@ -92,6 +108,75 @@ func (m *Manager) Offline(agentID string, connectionID uint64) error {
 	}
 	delete(m.connections, agentID)
 	return nil
+}
+
+func (m *Manager) MarkAllOffline() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, err := m.db.Exec("UPDATE hosts SET status = ? WHERE status != ?", StatusOffline, StatusOffline); err != nil {
+		return fmt.Errorf("mark all hosts offline: %w", err)
+	}
+	return nil
+}
+
+func (m *Manager) Delete(agentID string, confirm bool) (DeletionSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	tx, err := m.db.Begin()
+	if err != nil {
+		return DeletionSummary{}, fmt.Errorf("begin host deletion: %w", err)
+	}
+	defer tx.Rollback()
+
+	var status Status
+	if err := tx.QueryRow("SELECT status FROM hosts WHERE id = ?", agentID).Scan(&status); errors.Is(err, sql.ErrNoRows) {
+		return DeletionSummary{}, nil
+	} else if err != nil {
+		return DeletionSummary{}, fmt.Errorf("load host for deletion: %w", err)
+	}
+	_, connected := m.connections[agentID]
+	if status != StatusOffline || connected {
+		return DeletionSummary{}, &APIError{
+			Status: http.StatusConflict, Code: "HOST_ONLINE",
+			Message: "host is online or has an active agent connection; stop the runtime agent first",
+		}
+	}
+
+	var summary DeletionSummary
+	queries := []struct {
+		query string
+		dest  *int
+	}{
+		{"SELECT COUNT(1) FROM sessions WHERE host_id = ?", &summary.Sessions},
+		{"SELECT COUNT(1) FROM workspaces WHERE host_id = ?", &summary.Workspaces},
+		{"SELECT COUNT(1) FROM chat_events AS events JOIN sessions ON sessions.id = events.session_id WHERE sessions.host_id = ?", &summary.ChatEvents},
+	}
+	for _, query := range queries {
+		if err := tx.QueryRow(query.query, agentID).Scan(query.dest); err != nil {
+			return DeletionSummary{}, fmt.Errorf("summarize host deletion: %w", err)
+		}
+	}
+	if !confirm && (summary.Sessions > 0 || summary.Workspaces > 0) {
+		return summary, &APIError{
+			Status: http.StatusConflict, Code: "HOST_DELETE_CONFIRMATION_REQUIRED",
+			Message: "host has associated sessions or workspaces; confirm deletion to remove hub metadata",
+		}
+	}
+
+	for _, query := range []string{
+		"DELETE FROM sessions WHERE host_id = ?",
+		"DELETE FROM workspaces WHERE host_id = ?",
+		"DELETE FROM hosts WHERE id = ?",
+	} {
+		if _, err := tx.Exec(query, agentID); err != nil {
+			return DeletionSummary{}, fmt.Errorf("delete host metadata: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return DeletionSummary{}, fmt.Errorf("commit host deletion: %w", err)
+	}
+	return summary, nil
 }
 
 func (m *Manager) Get(agentID string) (Host, error) {

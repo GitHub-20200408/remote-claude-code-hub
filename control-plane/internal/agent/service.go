@@ -79,6 +79,11 @@ type TerminalHandler interface {
 	AgentDisconnected(agentID string)
 }
 
+type ChatHandler interface {
+	HandleAgentChatEvent(agentID string, payload json.RawMessage) error
+	AgentDisconnected(agentID string)
+}
+
 type Service struct {
 	logger              *slog.Logger
 	hosts               *host.Manager
@@ -88,6 +93,7 @@ type Service struct {
 	heartbeatTimeout    time.Duration
 	registrationTimeout time.Duration
 	terminalHandler     TerminalHandler
+	chatHandler         ChatHandler
 
 	mu          sync.Mutex
 	connections map[string]*peer
@@ -122,6 +128,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) SetTerminalHandler(handler TerminalHandler) {
 	s.terminalHandler = handler
+}
+
+func (s *Service) SetChatHandler(handler ChatHandler) {
+	s.chatHandler = handler
 }
 
 func (s *Service) SendCommand(ctx context.Context, requestID, agentID, messageType, responseType string, payload any) (json.RawMessage, error) {
@@ -242,6 +252,9 @@ func (s *Service) handle(conn *transport.Connection) {
 		if s.terminalHandler != nil {
 			s.terminalHandler.AgentDisconnected(registration.AgentID)
 		}
+		if s.chatHandler != nil {
+			s.chatHandler.AgentDisconnected(registration.AgentID)
+		}
 		if err := s.hosts.Offline(registration.AgentID, connectionID); err != nil {
 			s.logger.Warn("mark host offline failed", "agent_id", registration.AgentID, "error", err)
 		}
@@ -281,6 +294,18 @@ func (s *Service) handle(conn *transport.Connection) {
 			s.writeError(conn, message.RequestID, code, err.Error(), code != "PROTOCOL_VERSION_UNSUPPORTED")
 			if code == "PROTOCOL_VERSION_UNSUPPORTED" {
 				return
+			}
+			continue
+		}
+		if message.Type == "chat.event" {
+			if message.RequestID != "" {
+				s.writeError(conn, message.RequestID, "INVALID_MESSAGE", "chat.event must not include request_id", false)
+				continue
+			}
+			if s.chatHandler != nil {
+				if err := s.chatHandler.HandleAgentChatEvent(registration.AgentID, message.Payload); err != nil {
+					s.logger.Warn("handle chat event failed", "error", err)
+				}
 			}
 			continue
 		}

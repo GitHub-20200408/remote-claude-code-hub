@@ -91,7 +91,7 @@ func Load(path string) (Config, error) {
 }
 
 func reservedSessionArg(arg string) bool {
-	for _, option := range []string{"--session-id", "--resume", "--continue", "--fork-session", "-c", "-r"} {
+	for _, option := range []string{"--session-id", "--resume", "--continue", "--fork-session", "-c", "-r", "--print", "-p", "--input-format", "--output-format", "--replay-user-messages"} {
 		if arg == option || strings.HasPrefix(arg, option+"=") {
 			return true
 		}

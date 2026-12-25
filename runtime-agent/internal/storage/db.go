@@ -37,7 +37,7 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err := db.Exec("UPDATE sessions SET state = 'unknown', updated_at = ? WHERE state IN ('creating', 'running', 'stopping')", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+	if _, err := db.Exec("UPDATE sessions SET state = CASE WHEN mode = 'chat' THEN 'failed' ELSE 'unknown' END, updated_at = ? WHERE state IN ('creating', 'running', 'stopping')", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("restore session states: %w", err)
 	}

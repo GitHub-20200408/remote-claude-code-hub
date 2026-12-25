@@ -1,0 +1,12 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_invalid_chat_009",
+  "type": "chat.event",
+  "timestamp": "2026-12-07T10:02:03Z",
+  "payload": {
+    "event_id": "event_002",
+    "session_id": "session_001",
+    "type": "completed",
+    "timestamp": "2026-12-07T10:02:03Z"
+  }
+}

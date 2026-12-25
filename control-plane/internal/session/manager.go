@@ -52,10 +52,25 @@ type createAccepted struct {
 type startedEvent struct {
 	SessionID string `json:"session_id"`
 	ProcessID int    `json:"process_id"`
+	State     State  `json:"state"`
+	Mode      Mode   `json:"mode"`
 }
 
 type stoppedEvent struct {
 	SessionID string `json:"session_id"`
+}
+
+type switchModePayload struct {
+	SessionID string `json:"session_id"`
+	Mode      Mode   `json:"mode"`
+}
+
+type switchModeAccepted struct {
+	SessionID string `json:"session_id"`
+	Accepted  bool   `json:"accepted"`
+	Mode      Mode   `json:"mode"`
+	State     State  `json:"state"`
+	ProcessID *int   `json:"process_id"`
 }
 
 type deletePayload struct {
@@ -85,6 +100,7 @@ type Manager struct {
 	workspaces      *workspace.Manager
 	gateway         Gateway
 	terminalGateway TerminalGateway
+	chatGateway     TerminalGateway
 }
 
 func NewManager(store *Store, hosts *host.Manager, workspaces *workspace.Manager) *Manager {
@@ -97,6 +113,10 @@ func (m *Manager) SetGateway(gateway Gateway) {
 
 func (m *Manager) SetTerminalGateway(gateway TerminalGateway) {
 	m.terminalGateway = gateway
+}
+
+func (m *Manager) SetChatGateway(gateway TerminalGateway) {
+	m.chatGateway = gateway
 }
 
 func (m *Manager) Create(ctx context.Context, requestID string, request CreateRequest) (Session, error) {
@@ -125,7 +145,7 @@ func (m *Manager) Create(ctx context.Context, requestID string, request CreateRe
 	now := time.Now().UTC()
 	created := Session{
 		ID: newID("session"), RequestID: requestID, HostID: currentWorkspace.HostID, WorkspaceID: currentWorkspace.ID,
-		Name: request.Name, State: StateCreating, WorkingDirectory: currentWorkspace.Path, CreatedAt: now, UpdatedAt: now,
+		Name: request.Name, Mode: ModeTerminal, State: StateCreating, WorkingDirectory: currentWorkspace.Path, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := m.store.Create(created); err != nil {
 		return Session{}, err
@@ -153,6 +173,7 @@ func (m *Manager) Stop(ctx context.Context, requestID, sessionID string) (Sessio
 	if err != nil {
 		return Session{}, err
 	}
+	m.closeSession(sessionID, "SESSION_STOPPING", "session is stopping")
 	if current.State == StateStopped || current.State == StateExited {
 		return current, nil
 	}
@@ -188,6 +209,7 @@ func (m *Manager) Restart(ctx context.Context, requestID, sessionID string) (Ses
 		if err := m.validateWorkspace(ctx, current); err != nil {
 			return Session{}, err
 		}
+		m.closeSession(sessionID, "SESSION_RESTARTING", "session is restarting; open it again after restart")
 		response, err := m.gateway.SendCommand(ctx, requestID, current.HostID, "session.restart", "session.restart.accepted", map[string]string{"session_id": sessionID})
 		if err != nil {
 			return Session{}, agentCommandError(err)
@@ -210,9 +232,7 @@ func (m *Manager) Restart(ctx context.Context, requestID, sessionID string) (Ses
 	if err := m.store.ResetForStart(sessionID); err != nil {
 		return Session{}, err
 	}
-	if m.terminalGateway != nil {
-		m.terminalGateway.CloseSession(sessionID, "SESSION_RESTARTING", "session is restarting; open it again after restart")
-	}
+	m.closeSession(sessionID, "SESSION_RESTARTING", "session is restarting; open it again after restart")
 	response, err := m.gateway.SendCommand(ctx, requestID, current.HostID, "session.restart", "session.restart.accepted", map[string]string{"session_id": sessionID})
 	if err != nil {
 		_ = m.store.UpdateState(sessionID, StateUnknown, nil, nil)
@@ -253,10 +273,57 @@ func (m *Manager) Delete(ctx context.Context, requestID, sessionID string, delet
 	if err := m.store.Delete(sessionID); err != nil {
 		return err
 	}
-	if m.terminalGateway != nil {
-		m.terminalGateway.CloseSession(sessionID, "SESSION_DELETED", "session was deleted")
-	}
+	m.closeSession(sessionID, "SESSION_DELETED", "session was deleted")
 	return nil
+}
+
+func (m *Manager) SwitchMode(ctx context.Context, requestID, sessionID string, mode Mode) (Session, error) {
+	if !mode.Valid() {
+		return Session{}, apiError(http.StatusBadRequest, "INVALID_REQUEST", "mode must be terminal or chat")
+	}
+	current, err := m.store.Get(sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Session{}, apiError(http.StatusNotFound, "SESSION_NOT_FOUND", "session does not exist")
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	if current.Mode == mode {
+		return current, nil
+	}
+	if err := m.requireOnline(current.HostID); err != nil {
+		return Session{}, err
+	}
+	if err := m.validateWorkspace(ctx, current); err != nil {
+		return Session{}, err
+	}
+	if requestID == "" {
+		requestID = newID("req")
+	}
+	m.closeSession(sessionID, "SESSION_MODE_SWITCHING", "session mode is switching")
+	response, err := m.gateway.SendCommand(ctx, requestID, current.HostID, "session.switch_mode", "session.switch_mode.accepted", switchModePayload{SessionID: sessionID, Mode: mode})
+	if err != nil {
+		var commandErr interface {
+			error
+			ErrorCode() string
+		}
+		if errors.As(err, &commandErr) && commandErr.ErrorCode() == "PROCESS_START_FAILED" {
+			_ = m.store.ApplySwitchResult(sessionID, mode, StateFailed, nil)
+		} else {
+			_ = m.store.UpdateState(sessionID, StateUnknown, nil, nil)
+		}
+		return Session{}, agentCommandError(err)
+	}
+	var accepted switchModeAccepted
+	if err := json.Unmarshal(response, &accepted); err != nil || !accepted.Accepted || accepted.SessionID != sessionID || accepted.Mode != mode ||
+		!validState(accepted.State) || (accepted.ProcessID != nil && *accepted.ProcessID <= 0) || (accepted.State == StateRunning && accepted.ProcessID == nil) {
+		_ = m.store.UpdateState(sessionID, StateUnknown, nil, nil)
+		return Session{}, apiError(http.StatusBadGateway, "INVALID_AGENT_RESPONSE", "invalid session.switch_mode.accepted response")
+	}
+	if err := m.store.ApplySwitchResult(sessionID, accepted.Mode, accepted.State, accepted.ProcessID); err != nil {
+		return Session{}, err
+	}
+	return m.store.Get(sessionID)
 }
 
 func (m *Manager) Get(sessionID string) (Session, error) {
@@ -274,19 +341,19 @@ func (m *Manager) HandleAgentEvent(agentID, messageType string, payload json.Raw
 		if err := json.Unmarshal(payload, &event); err != nil {
 			return err
 		}
-		return m.store.UpdateAgentState(agentID, event.SessionID, StateRunning, &event.ProcessID, nil)
+		return m.store.UpdateAgentState(agentID, event.SessionID, StateRunning, event.Mode, &event.ProcessID, nil)
 	case "session.stopped":
 		var event stoppedEvent
 		if err := json.Unmarshal(payload, &event); err != nil {
 			return err
 		}
-		return m.store.UpdateAgentState(agentID, event.SessionID, StateStopped, nil, nil)
+		return m.store.UpdateAgentState(agentID, event.SessionID, StateStopped, "", nil, nil)
 	case "session.exited":
 		var event exitedEvent
 		if err := json.Unmarshal(payload, &event); err != nil {
 			return err
 		}
-		return m.store.UpdateAgentState(agentID, event.SessionID, StateExited, &event.ProcessID, &event.ExitCode)
+		return m.store.UpdateAgentState(agentID, event.SessionID, StateExited, "", &event.ProcessID, &event.ExitCode)
 	case "session.list.result":
 		var event listResultEvent
 		if err := json.Unmarshal(payload, &event); err != nil {
@@ -295,6 +362,24 @@ func (m *Manager) HandleAgentEvent(agentID, messageType string, payload json.Raw
 		return m.store.Reconcile(agentID, event.Sessions)
 	default:
 		return fmt.Errorf("unsupported session event %q", messageType)
+	}
+}
+
+func (m *Manager) closeSession(sessionID, code, message string) {
+	if m.terminalGateway != nil {
+		m.terminalGateway.CloseSession(sessionID, code, message)
+	}
+	if m.chatGateway != nil {
+		m.chatGateway.CloseSession(sessionID, code, message)
+	}
+}
+
+func validState(state State) bool {
+	switch state {
+	case StateCreating, StateRunning, StateStopping, StateStopped, StateExited, StateFailed, StateUnknown:
+		return true
+	default:
+		return false
 	}
 }
 

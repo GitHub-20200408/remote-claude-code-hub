@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "chat/event.schema.json",
+  "title": "Chat Event",
+  "allOf": [{ "$ref": "../common/envelope.schema.json" }],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": { "const": "chat.event" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "session_id", "type", "timestamp", "payload"],
+      "properties": {
+        "event_id": { "type": "string", "minLength": 1 },
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "type": {
+          "enum": [
+            "user_message",
+            "assistant_message",
+            "tool_call",
+            "tool_result",
+            "status_change",
+            "error",
+            "completed",
+            "command_result"
+          ]
+        },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "payload": { "type": "object" },
+        "sequence": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

@@ -10,11 +10,12 @@
     "payload": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["session_id", "process_id", "state"],
+      "required": ["session_id", "process_id", "state", "mode"],
       "properties": {
         "session_id": { "type": "string", "minLength": 1 },
         "process_id": { "type": "integer", "minimum": 1 },
-        "state": { "const": "running" }
+        "state": { "const": "running" },
+        "mode": { "enum": ["terminal", "chat"] }
       }
     }
   }

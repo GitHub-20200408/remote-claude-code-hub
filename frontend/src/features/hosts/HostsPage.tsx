@@ -12,9 +12,11 @@ interface HostsPageProps {
   hosts: Host[]
   sessions: Session[]
   loading: boolean
+  deletingID: string | null
+  onRequestDelete: (host: Host) => void
 }
 
-export function HostsPage({ hosts, sessions, loading }: HostsPageProps) {
+export function HostsPage({ hosts, sessions, loading, deletingID, onRequestDelete }: HostsPageProps) {
   const [addOpen, setAddOpen] = useState(false)
   return (
     <div className="page hosts-page">
@@ -39,6 +41,9 @@ export function HostsPage({ hosts, sessions, loading }: HostsPageProps) {
         <ul className="host-records">
           {hosts.map((host) => {
             const activeCount = sessions.filter((session) => session.host_id === host.id && session.state === 'running').length
+            const online = host.status === 'online'
+            const deleting = deletingID === host.id
+            const busy = deletingID !== null
             return (
               <li className="host-record" key={host.id}>
                 <div className="record-leading">
@@ -59,6 +64,20 @@ export function HostsPage({ hosts, sessions, loading }: HostsPageProps) {
                   <div><dt>最近心跳</dt><dd>{formatDateTime(host.last_seen_at)}</dd></div>
                   <div><dt>活跃 Sessions</dt><dd>{activeCount}</dd></div>
                 </dl>
+                <div className="host-record-actions">
+                  {online && <span className="host-delete-hint">先停止 Runtime Agent，待离线后删除</span>}
+                  <Button
+                    aria-label={`删除 ${host.hostname}`}
+                    className={deleting ? 'delete-button is-loading' : 'delete-button'}
+                    disabled={online || busy}
+                    onClick={() => onRequestDelete(host)}
+                    size="small"
+                    title={online ? '在线 Host 不可删除，请先停止 Runtime Agent' : `删除 ${host.hostname}`}
+                    variant="ghost"
+                  >
+                    <Icon name="trash" size={14} />{deleting ? 'Deleting…' : 'Delete'}
+                  </Button>
+                </div>
               </li>
             )
           })}

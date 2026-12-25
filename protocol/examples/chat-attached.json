@@ -1,0 +1,12 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_chat_002",
+  "request_id": "req_chat_001",
+  "type": "chat.attached",
+  "timestamp": "2026-12-07T10:01:01Z",
+  "payload": {
+    "session_id": "session_001",
+    "reset": false,
+    "latest_sequence": 48
+  }
+}

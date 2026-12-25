@@ -1,4 +1,4 @@
-import type { Session } from '../../services/api/client'
+import type { Session, SessionMode } from '../../services/api/client'
 import {
   canOpenSession,
   canRestartSession,
@@ -12,11 +12,14 @@ import { Button } from '../ui/Button'
 
 interface TerminalToolbarProps {
   session: Session
+  mode: SessionMode
   hostname: string
   fullscreen: boolean
+  switching: boolean
   stopping: boolean
   restarting: boolean
   deleting: boolean
+  onSwitchMode: (mode: SessionMode) => void
   onFullscreen: () => void
   onReconnect: () => void
   onRestart: () => void
@@ -26,22 +29,25 @@ interface TerminalToolbarProps {
 
 export function TerminalToolbar({
   session,
+  mode,
   hostname,
   fullscreen,
+  switching,
   stopping,
   restarting,
   deleting,
+  onSwitchMode,
   onFullscreen,
   onReconnect,
   onRestart,
   onStop,
   onDelete,
 }: TerminalToolbarProps) {
-  const busy = stopping || restarting || deleting
+  const busy = stopping || restarting || deleting || switching
   return (
     <header className="terminal-toolbar">
       <div className="terminal-session-title">
-        <span className="record-icon" aria-hidden="true"><Icon name="terminal" /></span>
+        <span className="record-icon" aria-hidden="true"><Icon name={mode === 'chat' ? 'chat' : 'terminal'} /></span>
         <div>
           <div className="terminal-title-line">
             <h1>{session.name}</h1>
@@ -49,6 +55,22 @@ export function TerminalToolbar({
           </div>
           <p>{hostname} <span aria-hidden="true">·</span> {session.working_directory}</p>
         </div>
+      </div>
+      <div className="session-mode-tabs" role="tablist" aria-label="Session 模式">
+        {(['terminal', 'chat'] as const).map((targetMode) => (
+          <button
+            aria-selected={mode === targetMode}
+            className={mode === targetMode ? 'is-active' : ''}
+            disabled={busy || mode === targetMode}
+            key={targetMode}
+            onClick={() => onSwitchMode(targetMode)}
+            role="tab"
+            type="button"
+          >
+            <Icon name={targetMode === 'chat' ? 'chat' : 'terminal'} size={15} />
+            {targetMode === 'chat' ? 'Chat' : 'Terminal'}
+          </button>
+        ))}
       </div>
       <div className="terminal-actions">
         {canOpenSession(session.state) && (

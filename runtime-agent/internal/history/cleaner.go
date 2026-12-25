@@ -33,6 +33,62 @@ func (c *Cleaner) Delete(claudeSessionID, workingDirectory string) error {
 	return c.cleanSharedHistory(claudeSessionID, workingDirectory)
 }
 
+func (c *Cleaner) HasConversation(claudeSessionID, workingDirectory string) (bool, error) {
+	if !canonicalUUIDv4(claudeSessionID) {
+		return false, fmt.Errorf("invalid canonical Claude session UUID %q", claudeSessionID)
+	}
+	if c.configDir == "" || workingDirectory == "" {
+		return false, fmt.Errorf("Claude config and working directories are required")
+	}
+	projectsDir := filepath.Join(c.configDir, "projects")
+	info, err := os.Lstat(projectsDir)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("stat Claude projects directory: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false, fmt.Errorf("Claude projects path is not a real directory: %s", projectsDir)
+	}
+	entries, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return false, fmt.Errorf("read Claude projects directory: %w", err)
+	}
+	for _, entry := range entries {
+		projectDir := filepath.Join(projectsDir, entry.Name())
+		projectInfo, err := os.Lstat(projectDir)
+		if err != nil {
+			return false, fmt.Errorf("stat Claude project directory: %w", err)
+		}
+		if projectInfo.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("refusing symbolic-link Claude project directory: %s", projectDir)
+		}
+		if !projectInfo.IsDir() {
+			continue
+		}
+		path := filepath.Join(projectDir, claudeSessionID+".jsonl")
+		candidate, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("stat Claude project history: %w", err)
+		}
+		if candidate.Mode()&os.ModeSymlink != 0 || !candidate.Mode().IsRegular() {
+			return false, fmt.Errorf("refusing non-regular Claude project history: %s", path)
+		}
+		hasConversation, err := validateProjectFile(path, candidate, claudeSessionID, workingDirectory)
+		if err != nil {
+			return false, err
+		}
+		if hasConversation {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 type projectFile struct {
 	path string
 	info os.FileInfo
@@ -86,7 +142,7 @@ func (c *Cleaner) deleteProjectFiles(claudeSessionID, workingDirectory string) e
 		if candidate.Mode()&os.ModeSymlink != 0 || !candidate.Mode().IsRegular() {
 			return fmt.Errorf("refusing non-regular Claude project history: %s", path)
 		}
-		if err := validateProjectFile(path, candidate, claudeSessionID, workingDirectory); err != nil {
+		if _, err := validateProjectFile(path, candidate, claudeSessionID, workingDirectory); err != nil {
 			return err
 		}
 		files = append(files, projectFile{path: path, info: candidate})
@@ -110,39 +166,40 @@ func (c *Cleaner) deleteProjectFiles(claudeSessionID, workingDirectory string) e
 	return nil
 }
 
-func validateProjectFile(path string, expected os.FileInfo, claudeSessionID, workingDirectory string) error {
+func validateProjectFile(path string, expected os.FileInfo, claudeSessionID, workingDirectory string) (bool, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("open Claude project history: %w", err)
+		return false, fmt.Errorf("open Claude project history: %w", err)
 	}
 	opened, err := file.Stat()
 	if err != nil {
 		file.Close()
-		return fmt.Errorf("stat open Claude project history: %w", err)
+		return false, fmt.Errorf("stat open Claude project history: %w", err)
 	}
 	if !sameFileState(expected, opened) || !opened.Mode().IsRegular() {
 		file.Close()
-		return fmt.Errorf("Claude project history changed before it could be validated: %s", path)
+		return false, fmt.Errorf("Claude project history changed before it could be validated: %s", path)
 	}
 	data, err := io.ReadAll(file)
 	if err != nil {
 		file.Close()
-		return fmt.Errorf("read Claude project history: %w", err)
+		return false, fmt.Errorf("read Claude project history: %w", err)
 	}
 	after, err := file.Stat()
 	if err != nil {
 		file.Close()
-		return fmt.Errorf("restat open Claude project history: %w", err)
+		return false, fmt.Errorf("restat open Claude project history: %w", err)
 	}
 	if err := file.Close(); err != nil {
-		return fmt.Errorf("close Claude project history: %w", err)
+		return false, fmt.Errorf("close Claude project history: %w", err)
 	}
 	if !sameFileState(expected, after) {
-		return fmt.Errorf("Claude project history changed during validation: %s", path)
+		return false, fmt.Errorf("Claude project history changed during validation: %s", path)
 	}
 
 	lines := bytes.Split(data, []byte{'\n'})
 	records := 0
+	hasConversation := false
 	for index, line := range lines {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 && index == len(lines)-1 {
@@ -150,25 +207,26 @@ func validateProjectFile(path string, expected os.FileInfo, claudeSessionID, wor
 		}
 		var metadata projectMetadata
 		if len(line) == 0 || json.Unmarshal(line, &metadata) != nil {
-			return fmt.Errorf("invalid Claude project history metadata: %s", path)
+			return false, fmt.Errorf("invalid Claude project history metadata: %s", path)
 		}
 		if metadata.SessionID == "" {
 			if metadata.Type != "file-history-delta" && metadata.Type != "file-history-snapshot" {
-				return fmt.Errorf("Claude project history metadata is missing session ownership: %s", path)
+				return false, fmt.Errorf("Claude project history metadata is missing session ownership: %s", path)
 			}
 		} else if metadata.SessionID != claudeSessionID {
-			return fmt.Errorf("Claude project history metadata does not match session and working directory: %s", path)
+			return false, fmt.Errorf("Claude project history metadata does not match session and working directory: %s", path)
 		} else {
 			records++
+			hasConversation = hasConversation || metadata.Type == "user" || metadata.Type == "assistant"
 		}
 		if metadata.Cwd != "" && metadata.Cwd != workingDirectory {
-			return fmt.Errorf("Claude project history metadata does not match session and working directory: %s", path)
+			return false, fmt.Errorf("Claude project history metadata does not match session and working directory: %s", path)
 		}
 	}
 	if records == 0 {
-		return fmt.Errorf("Claude project history has no ownership metadata: %s", path)
+		return false, fmt.Errorf("Claude project history has no ownership metadata: %s", path)
 	}
-	return nil
+	return hasConversation, nil
 }
 
 type sharedMetadata struct {

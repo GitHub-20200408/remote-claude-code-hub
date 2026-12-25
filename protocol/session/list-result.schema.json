@@ -17,10 +17,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["session_id", "state", "working_directory"],
+            "required": ["session_id", "state", "mode", "working_directory"],
             "properties": {
               "session_id": { "type": "string", "minLength": 1 },
               "state": { "enum": ["creating", "running", "stopping", "stopped", "exited", "failed", "unknown"] },
+              "mode": { "enum": ["terminal", "chat"] },
               "process_id": { "type": ["integer", "null"], "minimum": 1 },
               "working_directory": { "type": "string", "minLength": 1 },
               "exit_code": { "type": ["integer", "null"] }

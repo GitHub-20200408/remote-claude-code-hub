@@ -375,6 +375,98 @@ func TestManagerTracksActiveClaudeSessionAcrossRestartAndDelete(t *testing.T) {
 	}
 }
 
+func TestManagerLateExitDoesNotAffectReplacement(t *testing.T) {
+	database, err := storage.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	store := NewStore(database)
+	processes := newTestProcessManager()
+	manager := newTestManager(t, store, processes, "claude", 5)
+	registry := &fakeSessionRegistry{sessions: make(map[int]string)}
+	manager.SetSessionRegistry(registry)
+	events := &managerEvents{}
+	manager.SetEventSink(events)
+
+	const sessionID = "session-late-exit"
+	const claudeSessionID = "11111111-1111-4111-8111-111111111111"
+	now := time.Now().UTC()
+	if err := store.Create(Session{
+		ID: sessionID, State: StateRunning, WorkingDirectory: t.TempDir(), ClaudeSessionID: claudeSessionID,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oldProcess, err := processes.Start(sessionID, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateState(sessionID, StateRunning, &oldProcess.PID, nil); err != nil {
+		t.Fatal(err)
+	}
+	registry.set(oldProcess.PID, claudeSessionID)
+	manager.startTracker(sessionID, oldProcess)
+
+	stopped, err := processes.Stop(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the old process")
+	}
+	replacement, err := processes.Start(sessionID, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacement == oldProcess {
+		t.Fatal("replacement reused the old process")
+	}
+	t.Cleanup(func() {
+		manager.stopTracker(sessionID)
+		if started, err := processes.Stop(sessionID); err == nil {
+			select {
+			case <-started.Done():
+			case <-time.After(5 * time.Second):
+				t.Error("timed out cleaning up the replacement process")
+			}
+		}
+	})
+	if err := store.UpdateState(sessionID, StateRunning, &replacement.PID, nil); err != nil {
+		t.Fatal(err)
+	}
+	registry.set(replacement.PID, claudeSessionID)
+	manager.startTracker(sessionID, replacement)
+
+	manager.waitForExit(sessionID, oldProcess)
+
+	current, err := store.Get(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.State != StateRunning || current.ProcessID == nil || *current.ProcessID != replacement.PID || current.ExitCode != nil {
+		t.Fatalf("late exit changed the replacement state: %+v", current)
+	}
+	manager.trackerMu.Lock()
+	tracker, ok := manager.trackers[sessionID]
+	manager.trackerMu.Unlock()
+	if !ok || tracker.processID != replacement.PID {
+		t.Fatalf("late exit removed the replacement tracker: %+v, %v", tracker, ok)
+	}
+	select {
+	case <-tracker.done:
+		t.Fatal("late exit canceled the replacement tracker")
+	default:
+	}
+	for _, event := range events.snapshot() {
+		if event.messageType == "session.exited" {
+			t.Fatalf("late exit emitted an exit event for the replacement: %+v", event.payload)
+		}
+	}
+}
+
 func TestStoreUpdatesCurrentClaudeSessionConditionally(t *testing.T) {
 	database, err := storage.Open(":memory:")
 	if err != nil {
@@ -743,6 +835,17 @@ type fakeHistoryCleaner struct {
 func (c *fakeHistoryCleaner) Delete(claudeSessionID, workingDirectory string) error {
 	c.calls = append(c.calls, historyCall{claudeSessionID: claudeSessionID, workingDirectory: workingDirectory})
 	return c.err
+}
+
+type fakeHistoryInspector struct {
+	has   bool
+	err   error
+	calls []historyCall
+}
+
+func (i *fakeHistoryInspector) HasConversation(claudeSessionID, workingDirectory string) (bool, error) {
+	i.calls = append(i.calls, historyCall{claudeSessionID: claudeSessionID, workingDirectory: workingDirectory})
+	return i.has, i.err
 }
 
 type managerEvent struct {

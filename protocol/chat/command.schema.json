@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "chat/command.schema.json",
+  "title": "Chat Command",
+  "allOf": [{ "$ref": "../common/envelope.schema.json" }],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": { "const": "chat.command" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "client_command_id", "name", "arguments"],
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "client_command_id": { "type": "string", "minLength": 1 },
+        "name": { "enum": ["model", "usage", "rewind"] },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "model": { "type": "string", "minLength": 1 },
+            "user_message_id": { "type": "string", "format": "uuid" },
+            "confirmed": { "type": "boolean" }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["name"],
+            "properties": { "name": { "const": "model" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "arguments": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["model"],
+                "properties": { "model": { "type": "string", "minLength": 1 } }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["name"],
+            "properties": { "name": { "const": "rewind" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "arguments": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["user_message_id", "confirmed"],
+                "properties": {
+                  "user_message_id": { "type": "string", "format": "uuid" },
+                  "confirmed": { "const": true }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["name"],
+            "properties": { "name": { "const": "usage" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "arguments": { "type": "object", "maxProperties": 0 }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

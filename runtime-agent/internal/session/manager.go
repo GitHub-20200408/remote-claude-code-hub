@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/remote-claude-code-hub/runtime-agent/internal/chat"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/process"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/terminal"
 	"github.com/remote-claude-code-hub/runtime-agent/internal/workspace"
@@ -35,13 +37,18 @@ type HistoryCleaner interface {
 	Delete(claudeSessionID, workingDirectory string) error
 }
 
+type HistoryInspector interface {
+	HasConversation(claudeSessionID, workingDirectory string) (bool, error)
+}
+
 type SessionRegistry interface {
 	ActiveSession(processID int, workingDirectory string) (string, error)
 }
 
 type sessionTracker struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	processID int
+	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 type CreatePayload struct {
@@ -59,6 +66,7 @@ type CreateAccepted struct {
 
 type Started struct {
 	SessionID string `json:"session_id"`
+	Mode      Mode   `json:"mode"`
 	ProcessID int    `json:"process_id"`
 	State     State  `json:"state"`
 }
@@ -107,23 +115,35 @@ type ProtocolError struct {
 
 func (e *ProtocolError) Error() string { return e.Message }
 
+type chatHandle struct {
+	session    *chat.Session
+	generation uint64
+}
+
 type Manager struct {
-	store       *Store
-	processes   ProcessManager
-	command     string
-	maxSessions int
-	events      EventSink
-	terminals   *terminal.Manager
-	history     HistoryCleaner
-	registry    SessionRegistry
-	workspaces  *workspace.Validator
-	trackers    map[string]sessionTracker
-	trackerMu   sync.Mutex
-	commandMu   sync.Mutex
+	store        *Store
+	processes    ProcessManager
+	chats        *chat.Manager
+	command      string
+	maxSessions  int
+	events       EventSink
+	terminals    *terminal.Manager
+	history      HistoryCleaner
+	inspector    HistoryInspector
+	registry     SessionRegistry
+	workspaces   *workspace.Validator
+	trackers     map[string]sessionTracker
+	chatSessions map[string]chatHandle
+	trackerMu    sync.Mutex
+	chatMu       sync.RWMutex
+	commandMu    sync.Mutex
 }
 
 func NewManager(store *Store, processes ProcessManager, command string, maxSessions int) *Manager {
-	return &Manager{store: store, processes: processes, command: command, maxSessions: maxSessions, trackers: make(map[string]sessionTracker)}
+	return &Manager{
+		store: store, processes: processes, command: command, maxSessions: maxSessions,
+		trackers: make(map[string]sessionTracker), chatSessions: make(map[string]chatHandle),
+	}
 }
 
 func (m *Manager) SetEventSink(events EventSink) {
@@ -134,8 +154,16 @@ func (m *Manager) SetTerminalManager(terminals *terminal.Manager) {
 	m.terminals = terminals
 }
 
+func (m *Manager) SetChatManager(chats *chat.Manager) {
+	m.chats = chats
+}
+
 func (m *Manager) SetHistoryCleaner(history HistoryCleaner) {
 	m.history = history
+}
+
+func (m *Manager) SetHistoryInspector(inspector HistoryInspector) {
+	m.inspector = inspector
 }
 
 func (m *Manager) SetSessionRegistry(registry SessionRegistry) {
@@ -213,7 +241,7 @@ func (m *Manager) Create(ctx context.Context, requestID string, payload CreatePa
 	}
 	now := time.Now().UTC()
 	if err := m.store.Create(Session{
-		ID: payload.SessionID, WorkspaceID: payload.WorkspaceID, State: StateCreating,
+		ID: payload.SessionID, WorkspaceID: payload.WorkspaceID, Mode: ModeTerminal, State: StateCreating,
 		WorkingDirectory: payload.WorkingDirectory, ClaudeSessionID: claudeSessionID, CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		return CreateResult{}, err
@@ -234,7 +262,7 @@ func (m *Manager) Create(ctx context.Context, requestID string, payload CreatePa
 	go m.waitForExit(payload.SessionID, started)
 	return CreateResult{
 		Accepted: accepted,
-		Started:  &Started{SessionID: payload.SessionID, ProcessID: started.PID, State: StateRunning},
+		Started:  &Started{SessionID: payload.SessionID, Mode: ModeTerminal, ProcessID: started.PID, State: StateRunning},
 	}, nil
 }
 
@@ -262,6 +290,9 @@ func (m *Manager) Stop(ctx context.Context, requestID string, payload StopPayloa
 	}
 	if err != nil {
 		return Stopped{}, err
+	}
+	if current.Mode == ModeChat {
+		return m.stopChat(ctx, requestID, current)
 	}
 	if current.State == StateStopped || current.State == StateExited {
 		stopped := Stopped{SessionID: payload.SessionID, State: StateStopped}
@@ -337,16 +368,24 @@ func (m *Manager) Restart(ctx context.Context, requestID string, payload StopPay
 	if _, err := m.validateWorkspaceDirectory(current.WorkingDirectory); err != nil {
 		return CreateResult{}, err
 	}
-	if m.registry == nil {
-		return CreateResult{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", "Claude active session registry is not configured", true)
+	resume, err := m.shouldResume(current)
+	if err != nil {
+		return CreateResult{}, err
 	}
-	if current.ProcessID != nil {
-		activeID, syncErr := m.registry.ActiveSession(*current.ProcessID, current.WorkingDirectory)
-		if syncErr == nil && activeID != current.ClaudeSessionID {
-			return CreateResult{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", "the last active Claude session is not synchronized", true)
+	if current.Mode == ModeTerminal {
+		if m.registry == nil {
+			return CreateResult{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", "Claude active session registry is not configured", true)
 		}
-	}
-	if err := m.syncedStop(ctx, payload.SessionID, true); err != nil {
+		if current.ProcessID != nil {
+			activeID, syncErr := m.registry.ActiveSession(*current.ProcessID, current.WorkingDirectory)
+			if syncErr == nil && activeID != current.ClaudeSessionID {
+				return CreateResult{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", "the last active Claude session is not synchronized", true)
+			}
+		}
+		if err := m.syncedStop(ctx, payload.SessionID, true); err != nil {
+			return CreateResult{}, err
+		}
+	} else if err := m.stopChatProcess(ctx, payload.SessionID); err != nil {
 		return CreateResult{}, err
 	}
 	current, err = m.store.Get(payload.SessionID)
@@ -359,23 +398,18 @@ func (m *Manager) Restart(ctx context.Context, requestID string, payload StopPay
 	if err := m.store.ResetForStart(payload.SessionID); err != nil {
 		return CreateResult{}, err
 	}
-	started, err := m.processes.Start(payload.SessionID, current.WorkingDirectory, []string{"--resume", current.ClaudeSessionID})
+	processID, err := m.startCurrent(current, resume)
 	if err != nil {
 		_ = m.store.UpdateState(payload.SessionID, StateFailed, nil, nil)
 		return CreateResult{}, protocolError("PROCESS_START_FAILED", err.Error(), true)
 	}
-	if err := m.store.UpdateState(payload.SessionID, StateRunning, &started.PID, nil); err != nil {
-		return CreateResult{}, err
-	}
-	m.startTracker(payload.SessionID, started)
 	accepted := CreateAccepted{SessionID: payload.SessionID, Accepted: true}
 	if err := m.saveCommand(requestID, "session.restart", payload.SessionID, accepted); err != nil {
 		return CreateResult{}, err
 	}
-	go m.waitForExit(payload.SessionID, started)
 	return CreateResult{
 		Accepted: accepted,
-		Started:  &Started{SessionID: payload.SessionID, ProcessID: started.PID, State: StateRunning},
+		Started:  &Started{SessionID: payload.SessionID, Mode: current.Mode, ProcessID: processID, State: StateRunning},
 	}, nil
 }
 
@@ -412,10 +446,12 @@ func (m *Manager) Delete(ctx context.Context, requestID string, payload DeletePa
 	if payload.DeleteHistory && current.ClaudeSyncError != "" {
 		return Deleted{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", current.ClaudeSyncError, true)
 	}
-	if _, err := m.processForStop(payload.SessionID); payload.DeleteHistory && err != nil {
-		return Deleted{}, err
+	if current.Mode == ModeTerminal {
+		if _, err := m.processForStop(payload.SessionID); payload.DeleteHistory && err != nil {
+			return Deleted{}, err
+		}
 	}
-	if payload.DeleteHistory {
+	if payload.DeleteHistory && current.Mode == ModeTerminal {
 		if m.registry == nil {
 			_ = m.store.UpdateState(payload.SessionID, StateStopped, nil, nil)
 			return Deleted{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", "Claude active session registry is not configured", true)
@@ -440,7 +476,7 @@ func (m *Manager) Delete(ctx context.Context, requestID string, payload DeletePa
 	if err != nil {
 		return Deleted{}, err
 	}
-	if payload.DeleteHistory {
+	if payload.DeleteHistory && current.Mode == ModeTerminal {
 		if m.registry == nil {
 			_ = m.store.UpdateState(payload.SessionID, StateStopped, nil, nil)
 			return Deleted{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", "Claude active session registry is not configured", true)
@@ -460,7 +496,7 @@ func (m *Manager) Delete(ctx context.Context, requestID string, payload DeletePa
 	if err := m.store.UpdateState(payload.SessionID, StateStopped, nil, nil); err != nil {
 		return Deleted{}, err
 	}
-	if payload.DeleteHistory && current.ProcessID != nil && m.registry != nil {
+	if payload.DeleteHistory && current.Mode == ModeTerminal && current.ProcessID != nil && m.registry != nil {
 		activeID, syncErr := m.registry.ActiveSession(*current.ProcessID, current.WorkingDirectory)
 		if syncErr == nil && activeID != current.ClaudeSessionID {
 			return Deleted{}, protocolError("CLAUDE_SESSION_SYNC_FAILED", "the final active Claude session is not synchronized", true)
@@ -518,6 +554,13 @@ func (m *Manager) processForStop(sessionID string) (*process.Process, error) {
 }
 
 func (m *Manager) stopProcessForDelete(ctx context.Context, sessionID string) error {
+	current, err := m.store.Get(sessionID)
+	if err != nil {
+		return err
+	}
+	if current.Mode == ModeChat {
+		return m.stopChatProcess(ctx, sessionID)
+	}
 	return m.syncedStop(ctx, sessionID, false)
 }
 
@@ -570,15 +613,18 @@ func (m *Manager) syncedStop(ctx context.Context, sessionID string, requireRegis
 func (m *Manager) AttachTerminal(payload terminal.AttachPayload) (terminal.AttachResult, error) {
 	m.commandMu.Lock()
 	defer m.commandMu.Unlock()
-	if m.terminals == nil {
-		return terminal.AttachResult{}, protocolError("TERMINAL_UNAVAILABLE", "terminal manager is not configured", true)
-	}
 	current, err := m.store.Get(payload.SessionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return terminal.AttachResult{}, protocolError("SESSION_NOT_FOUND", "session does not exist", false)
 	}
 	if err != nil {
 		return terminal.AttachResult{}, err
+	}
+	if current.Mode != ModeTerminal {
+		return terminal.AttachResult{}, protocolError("SESSION_MODE_MISMATCH", "session is not in terminal mode", false)
+	}
+	if m.terminals == nil {
+		return terminal.AttachResult{}, protocolError("TERMINAL_UNAVAILABLE", "terminal manager is not configured", true)
 	}
 	if current.State == StateStopped || current.State == StateExited || current.State == StateFailed {
 		return terminal.AttachResult{}, protocolError("SESSION_NOT_RUNNING", "session is not active", false)
@@ -605,7 +651,7 @@ func (m *Manager) AttachTerminal(payload terminal.AttachPayload) (terminal.Attac
 		return terminal.AttachResult{}, err
 	}
 	if m.events != nil {
-		_ = m.events.SendSessionEvent("session.started", Started{SessionID: payload.SessionID, ProcessID: started.PID, State: StateRunning})
+		_ = m.events.SendSessionEvent("session.started", Started{SessionID: payload.SessionID, Mode: ModeTerminal, ProcessID: started.PID, State: StateRunning})
 	}
 	return result, nil
 }
@@ -639,11 +685,370 @@ func (m *Manager) List() (ListResult, error) {
 	result := ListResult{Sessions: make([]AgentState, 0, len(sessions))}
 	for _, current := range sessions {
 		result.Sessions = append(result.Sessions, AgentState{
-			SessionID: current.ID, State: current.State, ProcessID: current.ProcessID,
+			SessionID: current.ID, Mode: current.Mode, State: current.State, ProcessID: current.ProcessID,
 			WorkingDirectory: current.WorkingDirectory, ExitCode: current.ExitCode,
 		})
 	}
 	return result, nil
+}
+
+func (m *Manager) SwitchMode(ctx context.Context, requestID string, payload SwitchModePayload) (SwitchModeAccepted, error) {
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	if payload.SessionID == "" || (payload.Mode != ModeTerminal && payload.Mode != ModeChat) {
+		return SwitchModeAccepted{}, protocolError("INVALID_MESSAGE", "session_id and a valid mode are required", false)
+	}
+	record, err := m.store.GetCommand(requestID, "session.switch_mode")
+	if err == nil {
+		if record.SessionID != payload.SessionID {
+			return SwitchModeAccepted{}, protocolError("INVALID_MESSAGE", "request_id was already used for another session", false)
+		}
+		var accepted SwitchModeAccepted
+		if err := json.Unmarshal(record.Result, &accepted); err != nil {
+			return SwitchModeAccepted{}, err
+		}
+		return accepted, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return SwitchModeAccepted{}, err
+	}
+	current, err := m.store.Get(payload.SessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SwitchModeAccepted{}, protocolError("SESSION_NOT_FOUND", "session does not exist", false)
+	}
+	if err != nil {
+		return SwitchModeAccepted{}, err
+	}
+	if current.Mode == payload.Mode {
+		accepted := SwitchModeAccepted{SessionID: current.ID, Accepted: true, Mode: current.Mode, State: current.State, ProcessID: current.ProcessID}
+		return accepted, m.saveCommand(requestID, "session.switch_mode", current.ID, accepted)
+	}
+	if _, err := m.validateWorkspaceDirectory(current.WorkingDirectory); err != nil {
+		return SwitchModeAccepted{}, err
+	}
+	resume, err := m.shouldResume(current)
+	if err != nil {
+		return SwitchModeAccepted{}, err
+	}
+	if current.Mode == ModeChat {
+		err = m.stopChatProcess(ctx, current.ID)
+	} else {
+		err = m.syncedStop(ctx, current.ID, true)
+	}
+	if err != nil {
+		_ = m.store.UpdateState(current.ID, StateUnknown, nil, nil)
+		return SwitchModeAccepted{}, err
+	}
+	current, err = m.store.Get(current.ID)
+	if err != nil {
+		return SwitchModeAccepted{}, err
+	}
+	if m.terminals != nil {
+		_ = m.terminals.Close(current.ID)
+	}
+	if err := m.store.ResetForModeSwitch(current.ID, payload.Mode); err != nil {
+		return SwitchModeAccepted{}, err
+	}
+	current.Mode = payload.Mode
+	processID, err := m.startCurrent(current, resume)
+	if err != nil {
+		_ = m.store.UpdateState(current.ID, StateFailed, nil, nil)
+		return SwitchModeAccepted{}, protocolError("PROCESS_START_FAILED", err.Error(), true)
+	}
+	accepted := SwitchModeAccepted{SessionID: current.ID, Accepted: true, Mode: payload.Mode, State: StateRunning, ProcessID: &processID}
+	return accepted, m.saveCommand(requestID, "session.switch_mode", current.ID, accepted)
+}
+
+func (m *Manager) AttachChat(payload ChatAttachPayload) (ChatAttached, error) {
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	current, _, err := m.chatForRequest(payload.SessionID)
+	if err != nil {
+		return ChatAttached{}, err
+	}
+	return ChatAttached{SessionID: current.ID, Reset: false, LatestSequence: 0}, nil
+}
+
+func (m *Manager) SendChat(payload ChatSendPayload) (ChatSendAccepted, error) {
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	if payload.ClientMessageID == "" || strings.TrimSpace(payload.Text) == "" || len(payload.Text) > 32*1024 {
+		return ChatSendAccepted{}, protocolError("INVALID_MESSAGE", "client_message_id and non-empty text up to 32 KiB are required", false)
+	}
+	_, started, err := m.chatForRequest(payload.SessionID)
+	if err != nil {
+		return ChatSendAccepted{}, err
+	}
+	if err := started.Send(payload.ClientMessageID, payload.Text); err != nil {
+		switch {
+		case errors.Is(err, chat.ErrBusy):
+			return ChatSendAccepted{}, protocolError("CHAT_BUSY", "chat generation is already running", true)
+		case errors.Is(err, chat.ErrClosed), errors.Is(err, chat.ErrNotFound):
+			return ChatSendAccepted{}, protocolError("SESSION_NOT_RUNNING", "chat session is not active", false)
+		default:
+			return ChatSendAccepted{}, protocolError("CHAT_SEND_FAILED", err.Error(), true)
+		}
+	}
+	return ChatSendAccepted{SessionID: payload.SessionID, Accepted: true, ClientMessageID: payload.ClientMessageID}, nil
+}
+
+func (m *Manager) ListChatCommands(payload ChatCommandsListPayload) (ChatCommandsListResult, error) {
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	current, started, err := m.chatForRequest(payload.SessionID)
+	if err != nil {
+		return ChatCommandsListResult{}, err
+	}
+	catalog, err := started.ListCommands()
+	if err != nil {
+		return ChatCommandsListResult{}, chatCommandProtocolError(err)
+	}
+	return ChatCommandsListResult{SessionID: current.ID, Commands: catalog.Commands, Models: catalog.Models}, nil
+}
+
+func (m *Manager) ExecuteChatCommand(payload ChatCommandPayload) (ChatCommandAccepted, error) {
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	if payload.ClientCommandID == "" || payload.Name == "" || payload.Arguments == nil {
+		return ChatCommandAccepted{}, protocolError("INVALID_MESSAGE", "client_command_id, name, and object arguments are required", false)
+	}
+	_, started, err := m.chatForRequest(payload.SessionID)
+	if err != nil {
+		return ChatCommandAccepted{}, err
+	}
+	if err := started.ExecuteCommand(payload.ClientCommandID, payload.Name, payload.Arguments); err != nil {
+		return ChatCommandAccepted{}, chatCommandProtocolError(err)
+	}
+	return ChatCommandAccepted{SessionID: payload.SessionID, Accepted: true, ClientCommandID: payload.ClientCommandID}, nil
+}
+
+func chatCommandProtocolError(err error) error {
+	switch {
+	case errors.Is(err, chat.ErrCommandUnsupported):
+		return protocolError("COMMAND_UNSUPPORTED", err.Error(), false)
+	case errors.Is(err, chat.ErrCommandTimeout):
+		return protocolError("CHAT_COMMAND_TIMEOUT", err.Error(), true)
+	case errors.Is(err, chat.ErrBusy):
+		return protocolError("CHAT_BUSY", "chat is generating or restoring files", true)
+	case errors.Is(err, chat.ErrInvalidMessage):
+		return protocolError("INVALID_MESSAGE", err.Error(), false)
+	case errors.Is(err, chat.ErrClosed), errors.Is(err, chat.ErrNotFound):
+		return protocolError("SESSION_NOT_RUNNING", "chat session is not active", false)
+	default:
+		return protocolError("CHAT_COMMAND_FAILED", err.Error(), true)
+	}
+}
+
+func (m *Manager) StopGeneration(payload ChatStopPayload) (ChatStopAccepted, error) {
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	_, started, err := m.chatForRequest(payload.SessionID)
+	if err != nil {
+		return ChatStopAccepted{}, err
+	}
+	if err := started.StopGeneration(); err != nil {
+		switch {
+		case errors.Is(err, chat.ErrInterrupt):
+			return ChatStopAccepted{}, protocolError("CHAT_NOT_GENERATING", "chat generation is not running", false)
+		case errors.Is(err, chat.ErrClosed), errors.Is(err, chat.ErrNotFound):
+			return ChatStopAccepted{}, protocolError("SESSION_NOT_RUNNING", "chat session is not active", false)
+		default:
+			return ChatStopAccepted{}, protocolError("CHAT_STOP_FAILED", err.Error(), true)
+		}
+	}
+	return ChatStopAccepted{SessionID: payload.SessionID, Accepted: true}, nil
+}
+
+func (m *Manager) chatForRequest(sessionID string) (Session, *chat.Session, error) {
+	if sessionID == "" {
+		return Session{}, nil, protocolError("INVALID_MESSAGE", "session_id is required", false)
+	}
+	current, err := m.store.Get(sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Session{}, nil, protocolError("SESSION_NOT_FOUND", "session does not exist", false)
+	}
+	if err != nil {
+		return Session{}, nil, err
+	}
+	if current.Mode != ModeChat {
+		return Session{}, nil, protocolError("SESSION_MODE_MISMATCH", "session is not in chat mode", false)
+	}
+	if current.State != StateRunning {
+		return Session{}, nil, protocolError("SESSION_NOT_RUNNING", "chat session is not active", false)
+	}
+	if m.chats == nil {
+		return Session{}, nil, protocolError("CHAT_UNAVAILABLE", "chat manager is not configured", true)
+	}
+	m.chatMu.RLock()
+	handle, ok := m.chatSessions[sessionID]
+	m.chatMu.RUnlock()
+	if !ok || handle.generation != handle.session.Generation() || current.ProcessID == nil || *current.ProcessID != handle.session.PID() {
+		return Session{}, nil, protocolError("SESSION_NOT_RUNNING", "chat session is not active", false)
+	}
+	select {
+	case <-handle.session.Done():
+		return Session{}, nil, protocolError("SESSION_NOT_RUNNING", "chat session is not active", false)
+	default:
+	}
+	return current, handle.session, nil
+}
+
+func (m *Manager) shouldResume(current Session) (bool, error) {
+	if m.inspector == nil {
+		return true, nil
+	}
+	hasConversation, err := m.inspector.HasConversation(current.ClaudeSessionID, current.WorkingDirectory)
+	if err != nil {
+		return false, protocolError("CLAUDE_SESSION_HISTORY_UNAVAILABLE", err.Error(), true)
+	}
+	return hasConversation, nil
+}
+
+func (m *Manager) startCurrent(current Session, resume bool) (int, error) {
+	if current.Mode == ModeTerminal {
+		identityOption := "--session-id"
+		if resume {
+			identityOption = "--resume"
+		}
+		started, err := m.processes.Start(current.ID, current.WorkingDirectory, []string{identityOption, current.ClaudeSessionID})
+		if err != nil {
+			return 0, err
+		}
+		if err := m.store.UpdateState(current.ID, StateRunning, &started.PID, nil); err != nil {
+			return 0, err
+		}
+		m.startTracker(current.ID, started)
+		go m.waitForExit(current.ID, started)
+		return started.PID, nil
+	}
+	if m.chats == nil {
+		return 0, errors.New("chat manager is not configured")
+	}
+	started, err := m.chats.Start(current.ID, current.WorkingDirectory, current.ClaudeSessionID, resume, chat.Callbacks{
+		OnEvent: m.handleChatEvent,
+		OnExit:  m.handleChatExit,
+	})
+	if err != nil {
+		return 0, err
+	}
+	processID := started.PID()
+	if err := m.store.UpdateState(current.ID, StateRunning, &processID, nil); err != nil {
+		started.Stop()
+		return 0, err
+	}
+	m.chatMu.Lock()
+	m.chatSessions[current.ID] = chatHandle{session: started, generation: started.Generation()}
+	m.chatMu.Unlock()
+	started.Activate()
+	return processID, nil
+}
+
+func (m *Manager) stopChat(ctx context.Context, requestID string, current Session) (Stopped, error) {
+	if err := m.store.UpdateState(current.ID, StateStopping, nil, nil); err != nil {
+		return Stopped{}, err
+	}
+	if err := m.stopChatProcess(ctx, current.ID); err != nil {
+		_ = m.store.UpdateState(current.ID, StateUnknown, nil, nil)
+		return Stopped{}, err
+	}
+	if m.terminals != nil {
+		_ = m.terminals.Close(current.ID)
+	}
+	if err := m.store.UpdateState(current.ID, StateStopped, nil, nil); err != nil {
+		return Stopped{}, err
+	}
+	stopped := Stopped{SessionID: current.ID, State: StateStopped}
+	return stopped, m.saveCommand(requestID, "session.stop", current.ID, stopped)
+}
+
+func (m *Manager) stopChatProcess(ctx context.Context, sessionID string) error {
+	if m.chats == nil {
+		return protocolError("CHAT_UNAVAILABLE", "chat manager is not configured", true)
+	}
+	m.chatMu.Lock()
+	handle, ok := m.chatSessions[sessionID]
+	if ok {
+		delete(m.chatSessions, sessionID)
+	}
+	m.chatMu.Unlock()
+	started := handle.session
+	if started == nil {
+		started, _ = m.chats.Get(sessionID)
+	}
+	if started == nil {
+		return nil
+	}
+	m.chatMu.Lock()
+	if current, ok := m.chatSessions[sessionID]; ok && current.session == started {
+		delete(m.chatSessions, sessionID)
+	}
+	m.chatMu.Unlock()
+	started.Stop()
+	select {
+	case <-started.Done():
+		return nil
+	default:
+	}
+	select {
+	case <-started.Done():
+		return nil
+	case <-ctx.Done():
+		return protocolError("INTERNAL_ERROR", "timed out waiting for chat process stop", true)
+	}
+}
+
+func (m *Manager) handleChatEvent(started *chat.Session, event chat.Event) {
+	m.chatMu.RLock()
+	defer m.chatMu.RUnlock()
+	handle, ok := m.chatSessions[started.ID()]
+	if !ok || handle.session != started || handle.generation != started.Generation() {
+		return
+	}
+	current, err := m.store.Get(started.ID())
+	if err != nil || current.Mode != ModeChat || current.State != StateRunning || current.ProcessID == nil || *current.ProcessID != started.PID() {
+		return
+	}
+	if m.events != nil {
+		_ = m.events.SendSessionEvent("chat.event", event)
+	}
+}
+
+func (m *Manager) handleChatExit(started *chat.Session, exitCode int) {
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	m.chatMu.Lock()
+	handle, ok := m.chatSessions[started.ID()]
+	if !ok || handle.session != started || handle.generation != started.Generation() {
+		m.chatMu.Unlock()
+		return
+	}
+	delete(m.chatSessions, started.ID())
+	m.chatMu.Unlock()
+	current, err := m.store.Get(started.ID())
+	if err != nil || current.Mode != ModeChat || current.ProcessID == nil || *current.ProcessID != started.PID() || current.State == StateStopping || current.State == StateStopped {
+		return
+	}
+	state := StateExited
+	if exitCode != 0 {
+		state = StateFailed
+	}
+	if err := m.store.UpdateState(started.ID(), state, nil, &exitCode); err != nil {
+		return
+	}
+	if m.events != nil {
+		_ = m.events.SendSessionEvent("session.exited", Exited{SessionID: started.ID(), ProcessID: started.PID(), ExitCode: exitCode, State: state})
+	}
+}
+
+func (m *Manager) Close() {
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	m.chatMu.Lock()
+	m.chatSessions = make(map[string]chatHandle)
+	m.chatMu.Unlock()
+	if m.chats != nil {
+		m.chats.Close()
+	}
 }
 
 func (m *Manager) startTracker(sessionID string, started *process.Process) {
@@ -657,7 +1062,7 @@ func (m *Manager) startTracker(sessionID string, started *process.Process) {
 		<-existing.done
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	tracker := sessionTracker{cancel: cancel, done: make(chan struct{})}
+	tracker := sessionTracker{processID: started.PID, cancel: cancel, done: make(chan struct{})}
 	m.trackers[sessionID] = tracker
 	current, err := m.store.Get(sessionID)
 	if err != nil {
@@ -704,6 +1109,18 @@ func (m *Manager) stopTracker(sessionID string) {
 	<-tracker.done
 }
 
+func (m *Manager) stopTrackerForProcess(sessionID string, processID int) {
+	m.trackerMu.Lock()
+	defer m.trackerMu.Unlock()
+	tracker, ok := m.trackers[sessionID]
+	if !ok || tracker.processID != processID {
+		return
+	}
+	delete(m.trackers, sessionID)
+	tracker.cancel()
+	<-tracker.done
+}
+
 func (m *Manager) syncActiveSession(sessionID string, processID int, workingDirectory string) error {
 	if m.registry == nil {
 		return nil
@@ -733,12 +1150,17 @@ func (m *Manager) syncActiveSession(sessionID string, processID int, workingDire
 
 func (m *Manager) waitForExit(sessionID string, started *process.Process) {
 	<-started.Done()
-	m.stopTracker(sessionID)
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	current, err := m.store.Get(sessionID)
+	if err != nil || current.Mode != ModeTerminal || current.ProcessID == nil || *current.ProcessID != started.PID {
+		return
+	}
+	m.stopTrackerForProcess(sessionID, started.PID)
 	if m.terminals != nil {
 		_ = m.terminals.Close(sessionID)
 	}
-	current, err := m.store.Get(sessionID)
-	if err != nil || current.State == StateStopping || current.State == StateStopped {
+	if current.State == StateStopping || current.State == StateStopped {
 		return
 	}
 	exitCode := started.ExitCode()

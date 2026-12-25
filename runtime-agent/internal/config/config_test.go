@@ -61,6 +61,8 @@ func TestValidateRejectsReservedSessionArgs(t *testing.T) {
 		"--resume", "--resume=11111111-1111-4111-8111-111111111111",
 		"--continue", "--continue=true", "--fork-session", "--fork-session=true",
 		"-c", "-c=true", "-r", "-r=11111111-1111-4111-8111-111111111111",
+		"--print", "--print=true", "-p", "--input-format", "--input-format=stream-json",
+		"--output-format", "--output-format=stream-json", "--replay-user-messages", "--replay-user-messages=true",
 	}
 	for _, arg := range reserved {
 		t.Run(arg, func(t *testing.T) {
@@ -75,7 +77,7 @@ func TestValidateRejectsReservedSessionArgs(t *testing.T) {
 
 func TestValidateAllowsNonConflictingSessionArgs(t *testing.T) {
 	cfg := Default()
-	cfg.Session.Args = []string{"--print", "--resume-safe", "-random"}
+	cfg.Session.Args = []string{"--resume-safe", "-random", "--verbose"}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() rejected non-conflicting arguments: %v", err)
 	}

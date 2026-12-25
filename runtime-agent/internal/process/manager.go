@@ -25,6 +25,15 @@ func (p *Process) Done() <-chan struct{} {
 	return p.done
 }
 
+func (p *Process) isDone() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *Process) ExitCode() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -52,7 +61,10 @@ func (m *Manager) Start(sessionID, workingDirectory string, extraArgs []string) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing, ok := m.processes[sessionID]; ok {
-		return existing, nil
+		if !existing.isDone() {
+			return existing, nil
+		}
+		delete(m.processes, sessionID)
 	}
 
 	args := make([]string, 0, len(m.args)+len(extraArgs))
@@ -78,12 +90,15 @@ func (m *Manager) Start(sessionID, workingDirectory string, extraArgs []string) 
 		}
 		started.mu.Lock()
 		started.exitCode = exitCode
-		close(started.done)
 		started.mu.Unlock()
+
 		m.mu.Lock()
 		if m.processes[sessionID] == started {
 			delete(m.processes, sessionID)
 		}
+		started.mu.Lock()
+		close(started.done)
+		started.mu.Unlock()
 		m.mu.Unlock()
 	}()
 	return started, nil
@@ -107,6 +122,10 @@ func (m *Manager) Get(sessionID string) (*Process, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	started, ok := m.processes[sessionID]
+	if ok && started.isDone() {
+		delete(m.processes, sessionID)
+		return nil, false
+	}
 	return started, ok
 }
 

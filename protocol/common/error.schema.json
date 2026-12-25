@@ -34,7 +34,24 @@
             "WORKSPACE_ACCESS_DENIED",
             "PROCESS_START_FAILED",
             "RESOURCE_LIMIT_EXCEEDED",
-            "INTERNAL_ERROR"
+            "INTERNAL_ERROR",
+            "SESSION_MODE_MISMATCH",
+            "SESSION_NOT_RUNNING",
+            "INVALID_AGENT_RESPONSE",
+            "CHAT_UNAVAILABLE",
+            "CHAT_BUSY",
+            "CHAT_NOT_GENERATING",
+            "CHAT_SEND_FAILED",
+            "CHAT_STOP_FAILED",
+            "CHAT_COMMAND_FAILED",
+            "CHAT_COMMAND_TIMEOUT",
+            "COMMAND_UNSUPPORTED",
+            "TERMINAL_UNAVAILABLE",
+            "AGENT_UNAVAILABLE",
+            "SESSION_HOST_MISMATCH",
+            "CLAUDE_SESSION_SYNC_FAILED",
+            "CLAUDE_SESSION_HISTORY_UNAVAILABLE",
+            "HISTORY_DELETE_FAILED"
           ]
         },
         "message": {

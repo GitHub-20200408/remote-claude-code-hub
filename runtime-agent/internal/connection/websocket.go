@@ -36,8 +36,14 @@ type SessionManager interface {
 	Stop(ctx context.Context, requestID string, payload session.StopPayload) (session.Stopped, error)
 	Restart(ctx context.Context, requestID string, payload session.StopPayload) (session.CreateResult, error)
 	Delete(ctx context.Context, requestID string, payload session.DeletePayload) (session.Deleted, error)
+	SwitchMode(ctx context.Context, requestID string, payload session.SwitchModePayload) (session.SwitchModeAccepted, error)
 	List() (session.ListResult, error)
 	AttachTerminal(payload terminal.AttachPayload) (terminal.AttachResult, error)
+	AttachChat(payload session.ChatAttachPayload) (session.ChatAttached, error)
+	SendChat(payload session.ChatSendPayload) (session.ChatSendAccepted, error)
+	StopGeneration(payload session.ChatStopPayload) (session.ChatStopAccepted, error)
+	ListChatCommands(payload session.ChatCommandsListPayload) (session.ChatCommandsListResult, error)
+	ExecuteChatCommand(payload session.ChatCommandPayload) (session.ChatCommandAccepted, error)
 	InputTerminal(sessionID string, payload []byte) error
 	ResizeTerminal(payload terminal.ResizePayload) error
 	DetachTerminal(payload terminal.DetachPayload) error
@@ -231,6 +237,8 @@ func (m *WebSocketManager) readLoop(ctx context.Context, conn *gorilla.Conn, hea
 				go m.handleSessionRestart(ctx, conn, message)
 			case "session.delete":
 				go m.handleSessionDelete(ctx, conn, message)
+			case "session.switch_mode":
+				go m.handleSessionSwitchMode(ctx, conn, message)
 			case "workspace.validate":
 				go m.handleWorkspaceValidate(conn, message)
 			case "workspace.list":
@@ -241,6 +249,16 @@ func (m *WebSocketManager) readLoop(ctx context.Context, conn *gorilla.Conn, hea
 				go m.handleTerminalResize(conn, message)
 			case "terminal.detach":
 				go m.handleTerminalDetach(conn, message)
+			case "chat.attach":
+				go m.handleChatAttach(conn, message)
+			case "chat.send":
+				go m.handleChatSend(conn, message)
+			case "chat.stop":
+				go m.handleChatStop(conn, message)
+			case "chat.commands.list":
+				go m.handleChatCommandsList(conn, message)
+			case "chat.command":
+				go m.handleChatCommand(conn, message)
 			case "error":
 				return protocolError(message)
 			default:
@@ -337,6 +355,120 @@ func (m *WebSocketManager) handleSessionDelete(ctx context.Context, conn *gorill
 		return
 	}
 	response, _ := newEnvelope("session.deleted", message.RequestID, deleted)
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) handleSessionSwitchMode(ctx context.Context, conn *gorilla.Conn, message envelope) {
+	var payload session.SwitchModePayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	if m.sessions == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "INTERNAL_ERROR", Message: "session manager is unavailable", Retryable: true})
+		return
+	}
+	accepted, err := m.sessions.SwitchMode(ctx, message.RequestID, payload)
+	if err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	response, _ := newEnvelope("session.switch_mode.accepted", message.RequestID, accepted)
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) handleChatAttach(conn *gorilla.Conn, message envelope) {
+	var payload session.ChatAttachPayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	if m.sessions == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "CHAT_UNAVAILABLE", Message: "session manager is unavailable", Retryable: true})
+		return
+	}
+	attached, err := m.sessions.AttachChat(payload)
+	if err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	response, _ := newEnvelope("chat.attached", message.RequestID, attached)
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) handleChatSend(conn *gorilla.Conn, message envelope) {
+	var payload session.ChatSendPayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	if m.sessions == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "CHAT_UNAVAILABLE", Message: "session manager is unavailable", Retryable: true})
+		return
+	}
+	accepted, err := m.sessions.SendChat(payload)
+	if err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	response, _ := newEnvelope("chat.send.accepted", message.RequestID, accepted)
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) handleChatStop(conn *gorilla.Conn, message envelope) {
+	var payload session.ChatStopPayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	if m.sessions == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "CHAT_UNAVAILABLE", Message: "session manager is unavailable", Retryable: true})
+		return
+	}
+	accepted, err := m.sessions.StopGeneration(payload)
+	if err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	response, _ := newEnvelope("chat.stop.accepted", message.RequestID, accepted)
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) handleChatCommandsList(conn *gorilla.Conn, message envelope) {
+	var payload session.ChatCommandsListPayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "INVALID_MESSAGE", Message: "invalid chat.commands.list payload", Retryable: false})
+		return
+	}
+	if m.sessions == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "CHAT_UNAVAILABLE", Message: "session manager is unavailable", Retryable: true})
+		return
+	}
+	result, err := m.sessions.ListChatCommands(payload)
+	if err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	response, _ := newEnvelope("chat.commands.list.result", message.RequestID, result)
+	_ = m.writeJSON(conn, response)
+}
+
+func (m *WebSocketManager) handleChatCommand(conn *gorilla.Conn, message envelope) {
+	var payload session.ChatCommandPayload
+	if err := json.Unmarshal(message.Payload, &payload); err != nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "INVALID_MESSAGE", Message: "invalid chat.command payload", Retryable: false})
+		return
+	}
+	if m.sessions == nil {
+		m.writeSessionError(conn, message.RequestID, &session.ProtocolError{Code: "CHAT_UNAVAILABLE", Message: "session manager is unavailable", Retryable: true})
+		return
+	}
+	accepted, err := m.sessions.ExecuteChatCommand(payload)
+	if err != nil {
+		m.writeSessionError(conn, message.RequestID, err)
+		return
+	}
+	response, _ := newEnvelope("chat.command.accepted", message.RequestID, accepted)
 	_ = m.writeJSON(conn, response)
 }
 

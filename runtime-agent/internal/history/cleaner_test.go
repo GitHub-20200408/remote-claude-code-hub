@@ -20,6 +20,27 @@ func TestCleanerTreatsMissingFilesAsDeleted(t *testing.T) {
 	}
 }
 
+func TestCleanerHasConversationRequiresConversationRecords(t *testing.T) {
+	workingDirectory := t.TempDir()
+	root := t.TempDir()
+	cleaner := NewCleaner(root)
+	if has, err := cleaner.HasConversation(testSessionID, workingDirectory); err != nil || has {
+		t.Fatalf("missing history = %v, %v", has, err)
+	}
+	path := filepath.Join(root, "projects", "project", testSessionID+".jsonl")
+	writeTestFile(t, path, modeHistoryLine(t))
+	if has, err := cleaner.HasConversation(testSessionID, workingDirectory); err != nil || has {
+		t.Fatalf("metadata-only history = %v, %v", has, err)
+	}
+	writeTestFile(t, path, projectHistoryLines(t, testSessionID, workingDirectory))
+	if has, err := cleaner.HasConversation(testSessionID, workingDirectory); err != nil || !has {
+		t.Fatalf("conversation history = %v, %v", has, err)
+	}
+	if _, err := cleaner.HasConversation(testSessionID, filepath.Join(workingDirectory, "other")); err == nil {
+		t.Fatal("HasConversation accepted conflicting working directories")
+	}
+}
+
 func TestCleanerHandlesOnlySharedHistory(t *testing.T) {
 	root := t.TempDir()
 	workingDirectory := filepath.Join(t.TempDir(), "work space")

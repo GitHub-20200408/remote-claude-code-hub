@@ -4,6 +4,7 @@ export type IconName =
   | 'home' | 'sessions' | 'hosts' | 'workspaces' | 'settings' | 'security' | 'about'
   | 'sun' | 'moon' | 'menu' | 'panel' | 'plus' | 'refresh' | 'terminal'
   | 'stop' | 'trash' | 'expand' | 'compress' | 'close' | 'arrow' | 'clock' | 'check'
+  | 'chat' | 'send'
 
 const paths: Record<IconName, ReactNode> = {
   home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h14V9M9 20v-6h6v6" /></>,
@@ -20,6 +21,8 @@ const paths: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
   refresh: <><path d="M20 7v5h-5" /><path d="M18.5 16a8 8 0 1 1 1.3-8.7L20 12" /></>,
   terminal: <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M13 15h4" /></>,
+  chat: <path d="M20 15a3 3 0 0 1-3 3H9l-5 3v-6a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3Z" />,
+  send: <><path d="m21 3-8 18-3-8-8-3Z" /><path d="M10 13 21 3" /></>,
   stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   trash: <><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6" /></>,
   expand: <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />,

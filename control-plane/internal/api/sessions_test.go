@@ -24,6 +24,8 @@ func (apiGateway) SendCommand(_ context.Context, _, _, messageType, _ string, pa
 		return json.Marshal(map[string]any{"path": request["path"], "valid": true})
 	case "session.create", "session.restart":
 		return json.Marshal(map[string]any{"session_id": request["session_id"], "accepted": true})
+	case "session.switch_mode":
+		return json.Marshal(map[string]any{"session_id": request["session_id"], "accepted": true, "mode": request["mode"], "state": "running", "process_id": 1234})
 	case "session.delete":
 		return json.Marshal(map[string]any{"session_id": request["session_id"], "deleted": true, "history_deleted": request["delete_history"]})
 	default:
@@ -41,7 +43,7 @@ func TestSessionHTTPCreateAndStop(t *testing.T) {
 	workspaces.SetGateway(apiGateway{})
 	sessions := session.NewManager(session.NewStore(db), hosts, workspaces)
 	sessions.SetGateway(apiGateway{})
-	router := NewRouter(hosts, workspaces, sessions, http.NotFoundHandler(), nil)
+	router := NewRouter(hosts, workspaces, sessions, http.NotFoundHandler(), nil, nil)
 
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/hosts/agent-test/workspaces", bytes.NewBufferString(`{"name":"Demo","path":"/data/demo"}`)))
@@ -62,6 +64,9 @@ func TestSessionHTTPCreateAndStop(t *testing.T) {
 	var created session.Session
 	if err := json.NewDecoder(recorder.Body).Decode(&created); err != nil {
 		t.Fatal(err)
+	}
+	if created.Mode != session.ModeTerminal {
+		t.Fatalf("created mode = %s, want terminal", created.Mode)
 	}
 	recorder = httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/v1/workspaces/"+createdWorkspace.ID, nil))
@@ -89,6 +94,25 @@ func TestSessionHTTPCreateAndStop(t *testing.T) {
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+created.ID+"/restart", nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("restart status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+created.ID+"/switch-mode", bytes.NewBufferString(`{"mode":"invalid"}`)))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("invalid switch mode status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	switchRequest := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+created.ID+"/switch-mode", bytes.NewBufferString(`{"mode":"chat"}`))
+	switchRequest.Header.Set("Idempotency-Key", "switch-1")
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, switchRequest)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("switch mode status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	var switched session.Session
+	if err := json.NewDecoder(recorder.Body).Decode(&switched); err != nil {
+		t.Fatal(err)
+	}
+	if switched.Mode != session.ModeChat || switched.State != session.StateRunning || switched.ProcessID == nil {
+		t.Fatalf("switched session = %+v", switched)
 	}
 	recorder = httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/v1/sessions/"+created.ID+"?delete_history=invalid", nil))

@@ -1,0 +1,8 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_invalid_chat_005",
+  "request_id": "req_invalid_chat_003",
+  "type": "chat.stop",
+  "timestamp": "2026-12-07T10:03:00Z",
+  "payload": {}
+}

@@ -92,6 +92,9 @@ func (g *Gateway) attach(r *http.Request, conn *transport.Connection) (*browserP
 	if err != nil {
 		return nil, message, fmt.Errorf("session not found")
 	}
+	if current.Mode != session.ModeTerminal {
+		return nil, message, fmt.Errorf("session mode mismatch")
+	}
 	peer := &browserPeer{sessionID: payload.SessionID, agentID: current.HostID, conn: conn}
 	g.mu.Lock()
 	previous := g.attachments[payload.SessionID]
@@ -312,6 +315,9 @@ func errorCode(err error) string {
 	}
 	if err.Error() == "session not found" {
 		return "SESSION_NOT_FOUND"
+	}
+	if err.Error() == "session mode mismatch" {
+		return "SESSION_MODE_MISMATCH"
 	}
 	return "TERMINAL_ATTACH_FAILED"
 }

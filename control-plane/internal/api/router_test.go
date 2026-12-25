@@ -52,7 +52,7 @@ func newTestRouter(t *testing.T) http.Handler {
 	hosts := host.NewManager(db)
 	workspaces := workspace.NewManager(workspace.NewStore(db), hosts)
 	sessions := session.NewManager(session.NewStore(db), hosts, workspaces)
-	return NewRouter(hosts, workspaces, sessions, http.NotFoundHandler(), nil)
+	return NewRouter(hosts, workspaces, sessions, http.NotFoundHandler(), nil, nil)
 }
 
 func openAPITestDB(t *testing.T) *sql.DB {

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "session/switch-mode-accepted.schema.json",
+  "title": "Session Switch Mode Accepted",
+  "allOf": [{ "$ref": "../common/envelope.schema.json" }],
+  "type": "object",
+  "required": ["type", "payload"],
+  "properties": {
+    "type": { "const": "session.switch_mode.accepted" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "accepted", "mode", "state", "process_id"],
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1 },
+        "accepted": { "const": true },
+        "mode": { "enum": ["terminal", "chat"] },
+        "state": { "enum": ["creating", "running", "stopping", "stopped", "exited", "failed", "unknown"] },
+        "process_id": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    }
+  }
+}

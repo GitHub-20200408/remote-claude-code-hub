@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { EmptyState } from '../components/common/EmptyState'
 import { AppLayout } from '../components/layout/AppLayout'
 import type { AppView } from '../components/layout/Sidebar'
-import { TerminalPanel } from '../components/terminal/TerminalPanel'
+import { SessionWorkspace } from '../features/sessions/SessionWorkspace'
 import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
 import { Input } from '../components/ui/Input'
@@ -22,6 +22,7 @@ import { useTheme } from '../hooks/useTheme'
 import {
   createSession,
   createWorkspace as createWorkspaceRequest,
+  deleteHost as deleteHostRequest,
   deleteSession as deleteSessionRequest,
   deleteWorkspace as deleteWorkspaceRequest,
   getSession,
@@ -43,6 +44,14 @@ interface PendingTerminalAction {
   restart: boolean
 }
 
+interface HostDeletionState {
+  host: Host
+  workspaceCount: number | null
+  loading: boolean
+  loadError: string | null
+  actionError: string | null
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '操作失败，请稍后重试。'
 }
@@ -62,6 +71,8 @@ export function App() {
   const [validatingWorkspaceID, setValidatingWorkspaceID] = useState<string | null>(null)
   const [deletingWorkspaceID, setDeletingWorkspaceID] = useState<string | null>(null)
   const [workspaceDeleteTarget, setWorkspaceDeleteTarget] = useState<Workspace | null>(null)
+  const [deletingHostID, setDeletingHostID] = useState<string | null>(null)
+  const [hostDelete, setHostDelete] = useState<HostDeletionState | null>(null)
   const [stoppingID, setStoppingID] = useState<string | null>(null)
   const [stopTarget, setStopTarget] = useState<Session | null>(null)
   const [restartingID, setRestartingID] = useState<string | null>(null)
@@ -76,6 +87,7 @@ export function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const previousHosts = useRef<Host[]>([])
   const previousSessions = useRef<Session[]>([])
+  const hostDeleteRequest = useRef(0)
 
   const workspaceHostsKey = hosts.map((host) => host.id).join('|')
   const workspacesLoading = view === 'workspaces' && workspaceLoadKey !== workspaceHostsKey
@@ -143,6 +155,8 @@ export function App() {
   const selectedHostname = selectedSession
     ? (hosts.find((host) => host.id === selectedSession.host_id)?.hostname ?? selectedSession.host_id)
     : ''
+  const hostDeleteSessions = hostDelete ? sessions.filter((session) => session.host_id === hostDelete.host.id) : []
+  const hostDeleteRunningCount = hostDeleteSessions.filter((session) => session.state === 'running').length
   const title = view === 'terminal'
     ? (selectedSession?.name ?? 'Terminal')
     : ({ home: 'Home', sessions: 'Sessions', hosts: 'Hosts', workspaces: 'Workspaces', general: 'General', security: 'Security', about: 'About' } as const)[view]
@@ -173,7 +187,7 @@ export function App() {
       const restarted = await restartSessionRequest(session.id)
       setSessions((current) => current.map((item) => (item.id === restarted.id ? restarted : item)))
       openTerminal(restarted)
-      setToast({ tone: 'success', title: '任务已恢复', detail: `${restarted.name} 已恢复原 Claude 会话，并建立新的进程和终端输出流。` })
+      setToast({ tone: 'success', title: '任务已恢复', detail: `${restarted.name} 已恢复原 Claude 会话，并建立新的进程和 ${restarted.mode === 'chat' ? 'Chat' : 'Terminal'} 连接。` })
     } catch (error) {
       setToast({ tone: 'error', title: '无法恢复 Session', detail: errorMessage(error) })
     } finally {
@@ -352,6 +366,64 @@ export function App() {
     }
   }
 
+  function requestHostDelete(host: Host): void {
+    if (host.status !== 'offline' || deletingHostID !== null) return
+    const request = ++hostDeleteRequest.current
+    setHostDelete({ host, workspaceCount: null, loading: true, loadError: null, actionError: null })
+    void listWorkspaces(host.id)
+      .then((hostWorkspaces) => {
+        setHostDelete((current) => hostDeleteRequest.current === request && current?.host.id === host.id
+          ? { ...current, workspaceCount: hostWorkspaces.length, loading: false }
+          : current)
+      })
+      .catch((error: unknown) => {
+        setHostDelete((current) => hostDeleteRequest.current === request && current?.host.id === host.id
+          ? { ...current, loading: false, loadError: errorMessage(error) }
+          : current)
+      })
+  }
+
+  function closeHostDelete(): void {
+    if (deletingHostID !== null) return
+    hostDeleteRequest.current += 1
+    setHostDelete(null)
+  }
+
+  async function confirmHostDelete(): Promise<void> {
+    if (!hostDelete || hostDelete.loading || hostDelete.loadError || deletingHostID !== null) return
+    const target = hostDelete.host
+    const targetSessions = sessions.filter((session) => session.host_id === target.id)
+    const workspaceCount = hostDelete.workspaceCount ?? 0
+    setDeletingHostID(target.id)
+    setHostDelete((current) => current ? { ...current, actionError: null } : current)
+    try {
+      await deleteHostRequest(target.id)
+      setHosts((current) => current.filter((host) => host.id !== target.id))
+      setSessions((current) => current.filter((session) => session.host_id !== target.id))
+      setWorkspaces((current) => current.filter((workspace) => workspace.host_id !== target.id))
+      previousHosts.current = previousHosts.current.filter((host) => host.id !== target.id)
+      previousSessions.current = previousSessions.current.filter((session) => session.host_id !== target.id)
+      if (selectedID !== null && targetSessions.some((session) => session.id === selectedID)) {
+        setSelectedID(null)
+        setActiveToken('')
+        setView('hosts')
+      }
+      hostDeleteRequest.current += 1
+      setHostDelete(null)
+      setToast({
+        tone: 'success',
+        title: 'Host 已删除',
+        detail: `${target.hostname} 的 ${targetSessions.length} 个 Sessions 和 ${workspaceCount} 个 Workspaces 已从 Hub 删除；远端目录、进程和 Claude 历史未改动。`,
+      })
+    } catch (error) {
+      setHostDelete((current) => current?.host.id === target.id
+        ? { ...current, actionError: errorMessage(error) }
+        : current)
+    } finally {
+      setDeletingHostID(null)
+    }
+  }
+
   let content
   if (view === 'home') {
     content = (
@@ -380,7 +452,15 @@ export function App() {
       />
     )
   } else if (view === 'hosts') {
-    content = <HostsPage hosts={hosts} loading={loading} sessions={sessions} />
+    content = (
+      <HostsPage
+        deletingID={deletingHostID}
+        hosts={hosts}
+        loading={loading}
+        sessions={sessions}
+        onRequestDelete={requestHostDelete}
+      />
+    )
   } else if (view === 'workspaces') {
     content = (
       <WorkspacesPage
@@ -396,7 +476,7 @@ export function App() {
     )
   } else if (view === 'terminal') {
     content = selectedSession && activeToken ? (
-      <TerminalPanel
+      <SessionWorkspace
         deleting={deletingID === selectedSession.id}
         hostname={selectedHostname}
         key={`${selectedSession.id}:${terminalRevision}`}
@@ -408,12 +488,15 @@ export function App() {
         onDelete={() => requestDelete(selectedSession)}
         onReconnect={() => void reconnectTerminal(selectedSession)}
         onRestart={() => openSession(selectedSession)}
+        onSessionChange={(updated) => {
+          setSessions((current) => current.map((item) => item.id === updated.id ? updated : item))
+        }}
         onStop={() => setStopTarget(selectedSession)}
       />
     ) : (
       <EmptyState
         action={<Button onClick={() => setView('sessions')}>选择 Session</Button>}
-        description="从 Sessions 列表选择要连接的持久化终端。"
+        description="从 Sessions 列表选择要连接的持久化工作区。"
         icon="terminal"
         title="终端尚未附着"
       />
@@ -426,7 +509,7 @@ export function App() {
         view={view}
         onClearToken={() => {
           setToken('')
-          setToast({ tone: 'success', title: 'Token 已清除', detail: '当前 Terminal 不受影响，新连接需要重新输入 Token。' })
+          setToast({ tone: 'success', title: 'Token 已清除', detail: '当前工作区连接不受影响，新连接需要重新输入 Token。' })
         }}
         onThemeChange={setTheme}
         onTokenChange={setToken}
@@ -463,6 +546,41 @@ export function App() {
         onClose={() => setWorkspaceCreateOpen(false)}
         onCreate={handleWorkspaceCreate}
       />
+
+      <Dialog
+        description="仅删除离线 Host 的 Hub 元数据，不会停止远端进程，也不会删除工作目录或 Claude 历史。"
+        onClose={closeHostDelete}
+        open={hostDelete !== null}
+        title="删除 Host？"
+      >
+        <div className="dialog-form">
+          <p className="confirmation-copy">确认删除「{hostDelete?.host.hostname}」（{hostDelete?.host.id}）吗？</p>
+          {hostDelete?.loading && <p className="confirmation-copy">正在统计关联 Workspaces…</p>}
+          {hostDelete && !hostDelete.loading && !hostDelete.loadError && (
+            <p className="confirmation-copy">
+              将删除 {hostDeleteSessions.length} 个 Sessions、{hostDelete.workspaceCount} 个 Workspaces，以及这些 Sessions 在 Hub 中的 ChatEvents。
+            </p>
+          )}
+          {hostDelete && !hostDelete.loading && !hostDelete.loadError && hostDeleteRunningCount > 0 && (
+            <p className="host-deletion-error" role="alert">
+              其中 {hostDeleteRunningCount} 个 Session 仍标记为 running；Host 离线不代表远端进程已停止，请先自行检查。
+            </p>
+          )}
+          {hostDelete?.loadError && <p className="host-deletion-error" role="alert">无法加载关联 Workspaces：{hostDelete.loadError}</p>}
+          {hostDelete?.actionError && <p className="host-deletion-error" role="alert">删除失败：{hostDelete.actionError}</p>}
+          <p className="confirmation-copy">请先停止 Runtime Agent；若 Agent 重新连接，Host 会再次自动注册。</p>
+          <div className="dialog-actions">
+            <Button disabled={deletingHostID !== null} onClick={closeHostDelete}>取消</Button>
+            <Button
+              disabled={!hostDelete || hostDelete.loading || hostDelete.loadError !== null || deletingHostID !== null}
+              onClick={() => void confirmHostDelete()}
+              variant="danger"
+            >
+              {deletingHostID ? '正在删除…' : '删除 Host'}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
 
       <Dialog
         description="仅删除 Hub 中的 Workspace 元数据，不会删除远端目录。被任何 Session 引用的 Workspace 无法删除。"

@@ -3,5 +3,5 @@
   "message_id": "msg_103",
   "type": "session.started",
   "timestamp": "2026-12-04T10:00:01Z",
-  "payload": { "session_id": "session_001", "process_id": 1234, "state": "running" }
+  "payload": { "session_id": "session_001", "process_id": 1234, "state": "running", "mode": "terminal" }
 }

@@ -40,7 +40,10 @@ func (m *TmuxManager) Start(sessionID, workingDirectory string, extraArgs []stri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing, ok := m.processes[sessionID]; ok {
-		return existing, nil
+		if !existing.isDone() {
+			return existing, nil
+		}
+		delete(m.processes, sessionID)
 	}
 
 	output, err := m.run(
@@ -98,6 +101,10 @@ func (m *TmuxManager) Get(sessionID string) (*Process, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	started, ok := m.processes[sessionID]
+	if ok && started.isDone() {
+		delete(m.processes, sessionID)
+		return nil, false
+	}
 	return started, ok
 }
 
@@ -110,7 +117,10 @@ func (m *TmuxManager) Attach(sessionID string) (*Process, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing, ok := m.processes[sessionID]; ok {
-		return existing, nil
+		if !existing.isDone() {
+			return existing, nil
+		}
+		delete(m.processes, sessionID)
 	}
 
 	output, err := m.run("display-message", "-p", "-t", name, "#{pane_pid}")
@@ -150,13 +160,15 @@ func (m *TmuxManager) monitor(sessionID, name string, started *Process) {
 func (m *TmuxManager) finish(sessionID string, started *Process, exitCode int) {
 	started.mu.Lock()
 	started.exitCode = exitCode
-	close(started.done)
 	started.mu.Unlock()
 
 	m.mu.Lock()
 	if m.processes[sessionID] == started {
 		delete(m.processes, sessionID)
 	}
+	started.mu.Lock()
+	close(started.done)
+	started.mu.Unlock()
 	m.mu.Unlock()
 }
 

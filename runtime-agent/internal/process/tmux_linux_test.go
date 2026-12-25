@@ -41,6 +41,77 @@ func TestTmuxShellCommandIncludesExtraArgs(t *testing.T) {
 	}
 }
 
+func TestTmuxManagerExitRemovesProcessBeforeDone(t *testing.T) {
+	manager := NewTmuxManager("", nil, nil, "socket")
+	started := &Process{PID: 123, done: make(chan struct{})}
+	manager.processes["session"] = started
+
+	manager.mu.Lock()
+	finished := make(chan struct{})
+	go func() {
+		manager.finish("session", started, 23)
+		close(finished)
+	}()
+	waitForExitCode(t, started, 23)
+	closedBeforeRemoval := started.isDone()
+	manager.mu.Unlock()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for tmux process cleanup")
+	}
+	if closedBeforeRemoval {
+		t.Fatal("Done closed while the exited tmux process was still registered")
+	}
+	if current, ok := manager.Get("session"); ok || current != nil {
+		t.Fatalf("Get returned an exited tmux process: %#v", current)
+	}
+}
+
+func TestTmuxManagerRejectsClosedProcess(t *testing.T) {
+	newClosedManager := func() (*TmuxManager, *Process) {
+		manager := NewTmuxManager("", nil, nil, newTmuxTestSocket(t))
+		closed := &Process{PID: 123, done: make(chan struct{})}
+		close(closed.done)
+		manager.processes["session"] = closed
+		return manager, closed
+	}
+
+	t.Run("get", func(t *testing.T) {
+		manager, _ := newClosedManager()
+		if current, ok := manager.Get("session"); ok || current != nil {
+			t.Fatalf("Get returned a closed tmux process: %#v", current)
+		}
+	})
+
+	t.Run("start", func(t *testing.T) {
+		manager, closed := newClosedManager()
+		started, err := manager.Start("session", t.TempDir(), nil)
+		if started == closed {
+			t.Fatal("Start reused a closed tmux process")
+		}
+		if err == nil {
+			if started == nil {
+				t.Fatal("Start returned neither a new process nor an error")
+			}
+			if stopped, stopErr := manager.Stop("session"); stopErr == nil {
+				waitForProcess(t, stopped)
+			}
+		}
+	})
+
+	t.Run("attach", func(t *testing.T) {
+		manager, closed := newClosedManager()
+		started, err := manager.Attach("session")
+		if started == closed {
+			t.Fatal("Attach reused a closed tmux process")
+		}
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("Attach error = %v, want ErrNotFound", err)
+		}
+	})
+}
+
 func TestTmuxManagerIntegration(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not installed")
@@ -85,6 +156,37 @@ func TestTmuxManagerIntegration(t *testing.T) {
 		if _, err := manager.Stop("session_A-1"); err != nil {
 			t.Fatalf("Stop: %v", err)
 		}
+	})
+
+	t.Run("start immediately after stop", func(t *testing.T) {
+		socket := newTmuxTestSocket(t)
+		manager := NewTmuxManager("/bin/sh", []string{"-c", "exec sleep 60"}, nil, socket)
+		first, err := manager.Start("immediate_restart", t.TempDir(), nil)
+		if err != nil {
+			t.Fatalf("Start first process: %v", err)
+		}
+		stopped, err := manager.Stop("immediate_restart")
+		if err != nil {
+			t.Fatalf("Stop first process: %v", err)
+		}
+		waitForProcess(t, stopped)
+
+		replacement, err := manager.Start("immediate_restart", t.TempDir(), nil)
+		if err != nil {
+			t.Fatalf("Start replacement: %v", err)
+		}
+		if replacement == first {
+			t.Fatal("Start reused the stopped tmux process")
+		}
+		assertProcessRunning(t, replacement)
+		if current, ok := manager.Get("immediate_restart"); !ok || current != replacement {
+			t.Fatal("Get did not return the replacement tmux process")
+		}
+		stopped, err = manager.Stop("immediate_restart")
+		if err != nil {
+			t.Fatalf("Stop replacement: %v", err)
+		}
+		waitForProcess(t, stopped)
 	})
 
 	t.Run("attach after manager restart", func(t *testing.T) {

@@ -20,6 +20,7 @@ const (
 type Session struct {
 	ID               string     `json:"id"`
 	WorkspaceID      string     `json:"workspace_id,omitempty"`
+	Mode             Mode       `json:"mode"`
 	State            State      `json:"state"`
 	WorkingDirectory string     `json:"working_directory"`
 	ClaudeSessionID  string     `json:"-"`
@@ -33,6 +34,7 @@ type Session struct {
 
 type AgentState struct {
 	SessionID        string `json:"session_id"`
+	Mode             Mode   `json:"mode"`
 	State            State  `json:"state"`
 	ProcessID        *int   `json:"process_id,omitempty"`
 	WorkingDirectory string `json:"working_directory"`

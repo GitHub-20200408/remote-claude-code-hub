@@ -1,0 +1,15 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_invalid_chat_013",
+  "request_id": "req_invalid_chat_007",
+  "type": "chat.command",
+  "timestamp": "2026-12-08T10:05:00Z",
+  "payload": {
+    "session_id": "session_001",
+    "client_command_id": "client_cmd_002",
+    "name": "rewind",
+    "arguments": {
+      "confirmed": true
+    }
+  }
+}

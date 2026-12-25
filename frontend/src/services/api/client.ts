@@ -36,6 +36,8 @@ export type SessionState =
   | 'failed'
   | 'unknown'
 
+export type SessionMode = 'terminal' | 'chat'
+
 export interface Session {
   id: string
   request_id: string
@@ -43,6 +45,7 @@ export interface Session {
   workspace_id?: string
   name: string
   state: SessionState
+  mode: SessionMode
   working_directory: string
   process_id?: number
   exit_code?: number
@@ -58,7 +61,10 @@ export interface CreateSessionRequest {
 }
 
 interface APIErrorBody {
-  error?: string
+  error?: string | {
+    message?: string
+    code?: string | number
+  }
   message?: string
 }
 
@@ -79,7 +85,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // The control plane may return a plain-text proxy error.
     }
-    throw new Error(detail.message ?? detail.error ?? `请求失败（HTTP ${response.status}）`)
+    const nestedError = typeof detail.error === 'object' ? detail.error : undefined
+    const message = detail.message
+      ?? nestedError?.message
+      ?? (typeof detail.error === 'string' ? detail.error : undefined)
+      ?? (nestedError?.code !== undefined ? String(nestedError.code) : undefined)
+      ?? `请求失败（HTTP ${response.status}）`
+    throw new Error(message)
   }
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
@@ -87,6 +99,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function listHosts(signal?: AbortSignal): Promise<Host[]> {
   return request<Host[]>('/hosts', { signal })
+}
+
+export function deleteHost(hostId: string): Promise<void> {
+  return request<void>(`/hosts/${encodeURIComponent(hostId)}?confirm=true`, {
+    method: 'DELETE',
+    headers: { 'Idempotency-Key': requestID() },
+  })
 }
 
 export function listWorkspaces(hostId: string, signal?: AbortSignal): Promise<Workspace[]> {
@@ -152,6 +171,17 @@ export function restartSession(sessionId: string): Promise<Session> {
   return request<Session>(`/sessions/${encodeURIComponent(sessionId)}/restart`, {
     method: 'POST',
     headers: { 'Idempotency-Key': requestID() },
+  })
+}
+
+export function switchSessionMode(sessionId: string, mode: SessionMode): Promise<Session> {
+  return request<Session>(`/sessions/${encodeURIComponent(sessionId)}/switch-mode`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': requestID(),
+    },
+    body: JSON.stringify({ mode }),
   })
 }
 

@@ -82,6 +82,10 @@ func TestTmuxTerminalLifecycleAndManagerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	readTerminalUntil(t, restartedEvents.output, "EVENT:after-restart")
+	restarted.Close()
+	if output, err := exec.Command("tmux", "-L", socket, "has-session", "-t", "rcch-session-1").CombinedOutput(); err != nil {
+		t.Fatalf("Manager Close destroyed the Terminal tmux session: %v: %s", err, output)
+	}
 	stopCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if _, err := restarted.Stop(stopCtx, "stop-1", StopPayload{SessionID: "session-1"}); err != nil {
@@ -89,6 +93,81 @@ func TestTmuxTerminalLifecycleAndManagerRestart(t *testing.T) {
 	}
 	if exec.Command("tmux", "-L", socket, "has-session", "-t", "rcch-session-1").Run() == nil {
 		t.Fatal("tmux session remained after stop")
+	}
+}
+
+func TestLateProcessExitDoesNotCloseReplacementTerminal(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	socket := fmt.Sprintf("rcch-session-stale-exit-%d-%d", os.Getpid(), time.Now().UnixNano())
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
+	const sessionID = "stale-exit"
+	output, err := exec.Command("tmux", "-L", socket, "new-session", "-d", "-s", "rcch-"+sessionID, "exec sleep 60").CombinedOutput()
+	if err != nil {
+		t.Fatalf("start replacement tmux session: %v: %s", err, output)
+	}
+
+	database, err := storage.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	store := NewStore(database)
+	processes := process.NewManager(
+		os.Args[0], []string{"-test.run=TestHelperProcess"}, []string{"REMOTE_CLAUDE_TEST_HELPER=1"},
+	)
+	oldProcess, err := processes.Start(sessionID, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := processes.Stop(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the old process")
+	}
+
+	terminals := terminal.NewManager(socket)
+	if _, err := terminals.Attach(terminal.AttachPayload{SessionID: sessionID, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = terminals.Close(sessionID) })
+	manager := NewManager(store, nil, "claude", 1)
+	manager.SetTerminalManager(terminals)
+	events := &managerEvents{}
+	manager.SetEventSink(events)
+	now := time.Now().UTC()
+	if err := store.Create(Session{
+		ID: sessionID, State: StateRunning, WorkingDirectory: t.TempDir(), ClaudeSessionID: "11111111-1111-4111-8111-111111111111",
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replacementPID := oldProcess.PID + 1
+	if err := store.UpdateState(sessionID, StateRunning, &replacementPID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	manager.waitForExit(sessionID, oldProcess)
+
+	if err := manager.InputTerminal(sessionID, []byte("still-open\n")); err != nil {
+		t.Fatalf("late exit closed the replacement terminal: %v", err)
+	}
+	current, err := store.Get(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.State != StateRunning || current.ProcessID == nil || *current.ProcessID != replacementPID {
+		t.Fatalf("late exit changed the replacement state: %+v", current)
+	}
+	for _, event := range events.snapshot() {
+		if event.messageType == "session.exited" {
+			t.Fatalf("late exit emitted an exit event for the replacement: %+v", event.payload)
+		}
 	}
 }
 

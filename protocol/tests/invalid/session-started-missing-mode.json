@@ -1,0 +1,11 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_invalid_started_001",
+  "type": "session.started",
+  "timestamp": "2026-12-07T10:00:00Z",
+  "payload": {
+    "session_id": "session_001",
+    "process_id": 1234,
+    "state": "running"
+  }
+}

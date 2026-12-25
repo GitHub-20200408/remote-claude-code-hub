@@ -13,6 +13,7 @@ import (
 
 	"github.com/remote-claude-code-hub/control-plane/internal/agent"
 	"github.com/remote-claude-code-hub/control-plane/internal/api"
+	"github.com/remote-claude-code-hub/control-plane/internal/chat"
 	"github.com/remote-claude-code-hub/control-plane/internal/config"
 	"github.com/remote-claude-code-hub/control-plane/internal/host"
 	"github.com/remote-claude-code-hub/control-plane/internal/session"
@@ -64,18 +65,24 @@ func run(configPath string) error {
 	}
 	defer database.Close()
 	hosts := host.NewManager(database)
+	if err := hosts.MarkAllOffline(); err != nil {
+		return err
+	}
 	workspaces := workspace.NewManager(workspace.NewStore(database), hosts)
 	sessions := session.NewManager(session.NewStore(database), hosts, workspaces)
 	agentService := agent.NewService(log, hosts, token, sessions)
 	workspaces.SetGateway(agentService)
 	sessions.SetGateway(agentService)
 	terminalGateway := terminal.NewGateway(sessions, agentService, browserToken)
+	chatGateway := chat.NewGateway(chat.NewStore(database), sessions, agentService, browserToken)
 	sessions.SetTerminalGateway(terminalGateway)
+	sessions.SetChatGateway(chatGateway)
 	agentService.SetTerminalHandler(terminalGateway)
+	agentService.SetChatHandler(chatGateway)
 
 	server := &http.Server{
 		Addr:              cfg.Server.Address,
-		Handler:           api.NewRouter(hosts, workspaces, sessions, agentService, terminalGateway),
+		Handler:           api.NewRouter(hosts, workspaces, sessions, agentService, terminalGateway, chatGateway),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout(),
 	}
 	serverErrors := make(chan error, 1)

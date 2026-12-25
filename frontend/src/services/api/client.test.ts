@@ -2,12 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createSession,
   createWorkspace,
+  deleteHost,
   deleteSession,
   deleteWorkspace,
   getSession,
   getWorkspace,
+  listHosts,
   listWorkspaces,
   restartSession,
+  switchSessionMode,
   validateWorkspace,
   type Session,
   type Workspace,
@@ -20,6 +23,7 @@ const session: Session = {
   workspace_id: 'workspace-1',
   name: 'Demo',
   state: 'creating',
+  mode: 'terminal',
   working_directory: '/home/q',
   created_at: '2026-12-05T00:00:00Z',
   updated_at: '2026-12-05T00:00:00Z',
@@ -37,6 +41,29 @@ const workspace: Workspace = {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('API errors', () => {
+  it('uses a nested error message instead of stringifying the error object', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      error: { message: 'File Not Found', type: 'not_found_error', code: 404 },
+    }), { status: 404, headers: { 'Content-Type': 'application/json' } })))
+
+    await expect(listHosts()).rejects.toThrow('File Not Found')
+  })
+})
+
+describe('host API', () => {
+  it('confirms deletion with an encoded host ID and idempotency key', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(deleteHost('host/1')).resolves.toBeUndefined()
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/v1/hosts/host%2F1?confirm=true')
+    expect(init.method).toBe('DELETE')
+    expect(init.headers['Idempotency-Key']).toMatch(/^req-web-/)
+  })
+})
 
 describe('session lifecycle API', () => {
   it('loads the latest session state before reconnecting', async () => {
@@ -84,6 +111,23 @@ describe('session lifecycle API', () => {
     await expect(deleteSession('session-1', false)).resolves.toBeUndefined()
     const [url] = fetchMock.mock.calls[0]
     expect(url).toBe('/api/v1/sessions/session-1?delete_history=false')
+  })
+
+  it('switches mode with an idempotent JSON request and uses the returned session', async () => {
+    const switched = { ...session, state: 'running' as const, mode: 'chat' as const }
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(switched), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(switchSessionMode('session/1', 'chat')).resolves.toEqual(switched)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/v1/sessions/session%2F1/switch-mode')
+    expect(init.method).toBe('POST')
+    expect(init.headers['Content-Type']).toBe('application/json')
+    expect(init.headers['Idempotency-Key']).toMatch(/^req-web-/)
+    expect(JSON.parse(init.body)).toEqual({ mode: 'chat' })
   })
 
   it('creates sessions from a workspace instead of a caller-provided directory', async () => {

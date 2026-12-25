@@ -13,6 +13,11 @@ import (
 	"github.com/remote-claude-code-hub/control-plane/internal/workspace"
 )
 
+type fakeCommandError string
+
+func (e fakeCommandError) Error() string     { return string(e) }
+func (e fakeCommandError) ErrorCode() string { return string(e) }
+
 type fakeGateway struct {
 	calls              int
 	agentIDs           []string
@@ -21,6 +26,7 @@ type fakeGateway struct {
 	workingDirectories []string
 	validationPaths    []string
 	workspaceError     error
+	switchError        error
 	closed             []string
 }
 
@@ -51,6 +57,13 @@ func (g *fakeGateway) SendCommand(_ context.Context, requestID, agentID, message
 	case "session.restart":
 		request := payload.(map[string]string)
 		return json.Marshal(createAccepted{SessionID: request["session_id"], Accepted: true})
+	case "session.switch_mode":
+		request := payload.(switchModePayload)
+		if g.switchError != nil {
+			return nil, g.switchError
+		}
+		processID := 4321
+		return json.Marshal(switchModeAccepted{SessionID: request.SessionID, Accepted: true, Mode: request.Mode, State: StateRunning, ProcessID: &processID})
 	case "session.delete":
 		request := payload.(deletePayload)
 		return json.Marshal(deletedResult{SessionID: request.SessionID, Deleted: true, HistoryDeleted: request.DeleteHistory})
@@ -66,7 +79,7 @@ func TestManagerCreateStopAndHTTPIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.HostID != "agent-test" || created.WorkspaceID != "workspace-test" || created.WorkingDirectory != "/data/demo" {
+	if created.HostID != "agent-test" || created.WorkspaceID != "workspace-test" || created.WorkingDirectory != "/data/demo" || created.Mode != ModeTerminal {
 		t.Fatalf("workspace was not used to create session: %+v", created)
 	}
 	if len(gateway.workingDirectories) != 1 || gateway.workingDirectories[0] != "/data/demo" {
@@ -79,10 +92,10 @@ func TestManagerCreateStopAndHTTPIdempotency(t *testing.T) {
 	if duplicate.ID != created.ID || gateway.calls != 1 {
 		t.Fatalf("duplicate request created another command: %+v", duplicate)
 	}
-	if err := manager.HandleAgentEvent("other-agent", "session.started", mustJSON(startedEvent{SessionID: created.ID, ProcessID: 9999})); err == nil {
+	if err := manager.HandleAgentEvent("other-agent", "session.started", mustJSON(startedEvent{SessionID: created.ID, Mode: ModeTerminal, ProcessID: 9999})); err == nil {
 		t.Fatal("cross-host session event was accepted")
 	}
-	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, ProcessID: 1234})); err != nil {
+	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, Mode: ModeTerminal, ProcessID: 1234})); err != nil {
 		t.Fatal(err)
 	}
 	running, _ := manager.Get(created.ID)
@@ -105,11 +118,13 @@ func (g *fakeGateway) CloseSession(sessionID, _, _ string) {
 func TestManagerRestartAndDelete(t *testing.T) {
 	manager, gateway := newTestManager(t)
 	manager.SetTerminalGateway(gateway)
+	chatGateway := &fakeGateway{}
+	manager.SetChatGateway(chatGateway)
 	created, err := manager.Create(context.Background(), "request-1", CreateRequest{HostID: "agent-test", Name: "Demo", WorkspaceID: "workspace-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, ProcessID: 1234})); err != nil {
+	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, Mode: ModeTerminal, ProcessID: 1234})); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := manager.Stop(context.Background(), "stop-1", created.ID); err != nil {
@@ -125,11 +140,11 @@ func TestManagerRestartAndDelete(t *testing.T) {
 	if len(gateway.validationPaths) != 1 || gateway.validationPaths[0] != "/data/demo" || gateway.messageTypes[2] != "workspace.validate" {
 		t.Fatalf("restart validation calls = %v, types = %v", gateway.validationPaths, gateway.messageTypes)
 	}
-	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, ProcessID: 5678})); err != nil {
+	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, Mode: ModeTerminal, ProcessID: 5678})); err != nil {
 		t.Fatal(err)
 	}
 	replayed, err := manager.Restart(context.Background(), "restart-1", created.ID)
-	if err != nil || replayed.ProcessID == nil || *replayed.ProcessID != 5678 || len(gateway.closed) != 1 {
+	if err != nil || replayed.ProcessID == nil || *replayed.ProcessID != 5678 || len(gateway.closed) != 3 {
 		t.Fatalf("restart replay = %+v, %v, closes = %v", replayed, err, gateway.closed)
 	}
 	if err := manager.Delete(context.Background(), "delete-1", created.ID, true); err != nil {
@@ -142,14 +157,88 @@ func TestManagerRestartAndDelete(t *testing.T) {
 	if err := manager.Delete(context.Background(), "delete-1", created.ID, true); err != nil || gateway.calls != calls {
 		t.Fatalf("idempotent delete = %v, calls %d -> %d", err, calls, gateway.calls)
 	}
-	if len(gateway.closed) != 2 || gateway.closed[0] != created.ID || gateway.closed[1] != created.ID {
+	if len(gateway.closed) != 4 {
 		t.Fatalf("terminal close calls = %v", gateway.closed)
+	}
+	for _, closed := range gateway.closed {
+		if closed != created.ID {
+			t.Fatalf("terminal close calls = %v", gateway.closed)
+		}
+	}
+	if len(chatGateway.closed) != len(gateway.closed) {
+		t.Fatalf("chat close calls = %v, terminal close calls = %v", chatGateway.closed, gateway.closed)
 	}
 	if len(gateway.requestIDs) != 7 || gateway.requestIDs[0] != "request-1" || gateway.requestIDs[1] != "stop-1" || gateway.requestIDs[2] != "" || gateway.requestIDs[3] != "restart-1" || gateway.requestIDs[4] != "" || gateway.requestIDs[5] != "restart-1" || gateway.requestIDs[6] != "delete-1" {
 		t.Fatalf("command request IDs = %v", gateway.requestIDs)
 	}
 	if len(gateway.validationPaths) != 2 {
 		t.Fatalf("restart validation paths = %v", gateway.validationPaths)
+	}
+}
+
+func TestManagerSwitchModePersistsAgentResultAndClosesBothGateways(t *testing.T) {
+	manager, gateway := newTestManager(t)
+	terminalGateway := &fakeGateway{}
+	chatGateway := &fakeGateway{}
+	manager.SetTerminalGateway(terminalGateway)
+	manager.SetChatGateway(chatGateway)
+	created, err := manager.Create(context.Background(), "request-1", CreateRequest{HostID: "agent-test", Name: "Demo", WorkspaceID: "workspace-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, Mode: ModeTerminal, State: StateRunning, ProcessID: 1234})); err != nil {
+		t.Fatal(err)
+	}
+	switched, err := manager.SwitchMode(context.Background(), "switch-1", created.ID, ModeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if switched.Mode != ModeChat || switched.State != StateRunning || switched.ProcessID == nil || *switched.ProcessID != 4321 {
+		t.Fatalf("switched session = %+v", switched)
+	}
+	if len(terminalGateway.closed) != 1 || len(chatGateway.closed) != 1 {
+		t.Fatalf("switch closes: terminal=%v chat=%v", terminalGateway.closed, chatGateway.closed)
+	}
+	calls := gateway.calls
+	if _, err := manager.SwitchMode(context.Background(), "switch-1", created.ID, ModeChat); err != nil {
+		t.Fatal(err)
+	}
+	if gateway.calls != calls || len(terminalGateway.closed) != 1 || len(chatGateway.closed) != 1 {
+		t.Fatal("same-mode switch was not idempotent")
+	}
+	switched, err = manager.SwitchMode(context.Background(), "switch-2", created.ID, ModeTerminal)
+	if err != nil || switched.Mode != ModeTerminal {
+		t.Fatalf("switch back = %+v, err=%v", switched, err)
+	}
+	if len(terminalGateway.closed) != 2 || len(chatGateway.closed) != 2 {
+		t.Fatalf("second switch closes: terminal=%v chat=%v", terminalGateway.closed, chatGateway.closed)
+	}
+	calls = gateway.calls
+	var apiErr *APIError
+	if _, err := manager.SwitchMode(context.Background(), "switch-invalid", created.ID, Mode("invalid")); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_REQUEST" {
+		t.Fatalf("invalid switch mode error = %v", err)
+	}
+	if gateway.calls != calls {
+		t.Fatal("invalid switch mode sent an agent command")
+	}
+}
+
+func TestManagerSwitchModeStartFailurePersistsTargetModeFailed(t *testing.T) {
+	manager, gateway := newTestManager(t)
+	created, err := manager.Create(context.Background(), "request-1", CreateRequest{HostID: "agent-test", Name: "Demo", WorkspaceID: "workspace-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway.switchError = fakeCommandError("PROCESS_START_FAILED")
+	if _, err := manager.SwitchMode(context.Background(), "switch-failed", created.ID, ModeChat); err == nil {
+		t.Fatal("switch start failure was not returned")
+	}
+	current, err := manager.Get(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Mode != ModeChat || current.State != StateFailed || current.ProcessID != nil {
+		t.Fatalf("failed switch session = %+v", current)
 	}
 }
 
@@ -198,9 +287,13 @@ func TestManagerReconcilesMissingSessionAsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := mustJSON(listResultEvent{Sessions: []AgentState{{SessionID: first.ID, State: StateRunning, WorkingDirectory: "/data/demo"}}})
+	payload := mustJSON(listResultEvent{Sessions: []AgentState{{SessionID: first.ID, Mode: ModeChat, State: StateRunning, WorkingDirectory: "/data/demo"}}})
 	if err := manager.HandleAgentEvent("agent-test", "session.list.result", payload); err != nil {
 		t.Fatal(err)
+	}
+	reconciled, _ := manager.Get(first.ID)
+	if reconciled.Mode != ModeChat {
+		t.Fatalf("reconciled session mode = %s, want chat", reconciled.Mode)
 	}
 	current, _ := manager.Get(second.ID)
 	if current.State != StateUnknown {
@@ -250,7 +343,7 @@ func TestManagerRestartValidationFailureAndLegacySession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, ProcessID: 1234})); err != nil {
+	if err := manager.HandleAgentEvent("agent-test", "session.started", mustJSON(startedEvent{SessionID: created.ID, Mode: ModeTerminal, ProcessID: 1234})); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := manager.Stop(context.Background(), "stop-1", created.ID); err != nil {

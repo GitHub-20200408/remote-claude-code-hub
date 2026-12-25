@@ -1,0 +1,21 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_chat_014",
+  "type": "chat.event",
+  "timestamp": "2026-12-08T10:04:02Z",
+  "payload": {
+    "event_id": "event_003",
+    "session_id": "session_001",
+    "type": "command_result",
+    "timestamp": "2026-12-08T10:04:02Z",
+    "payload": {
+      "client_command_id": "client_cmd_001",
+      "command": "model",
+      "status": "success",
+      "result": {
+        "model": "claude-sonnet-4-5"
+      }
+    },
+    "sequence": 50
+  }
+}

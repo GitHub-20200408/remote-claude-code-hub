@@ -9,7 +9,6 @@ import {
   TerminalConnection,
   type TerminalConnectionStatus,
 } from '../../services/websocket/terminalConnection'
-import { TerminalToolbar } from './TerminalToolbar'
 
 const statusLabels: Record<TerminalConnectionStatus, string> = {
   connecting: '正在连接',
@@ -63,40 +62,19 @@ const terminalThemes: Record<Theme, ITheme> = {
 
 interface TerminalPanelProps {
   session: Session
-  hostname: string
   token: string
   theme: Theme
-  stopping: boolean
-  restarting: boolean
-  deleting: boolean
-  onReconnect: () => void
-  onRestart: () => void
-  onStop: () => void
-  onDelete: () => void
+  registerDispose: (dispose: (() => void) | null) => void
 }
 
-export function TerminalPanel({
-  session,
-  hostname,
-  token,
-  theme,
-  stopping,
-  restarting,
-  deleting,
-  onReconnect,
-  onRestart,
-  onStop,
-  onDelete,
-}: TerminalPanelProps) {
+export function TerminalPanel({ session, token, theme, registerDispose }: TerminalPanelProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const workspaceRef = useRef<HTMLElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const connectionRef = useRef<TerminalConnection | null>(null)
   const themeRef = useRef(theme)
   const [status, setStatus] = useState<TerminalConnectionStatus>('connecting')
   const [error, setError] = useState<string | null>(null)
   const [dimensions, setDimensions] = useState({ cols: 80, rows: 24 })
-  const [fullscreen, setFullscreen] = useState(false)
 
   useEffect(() => {
     const container = containerRef.current
@@ -142,6 +120,7 @@ export function TerminalPanel({
       },
     })
     connectionRef.current = connection
+    registerDispose(() => connection.dispose())
     const dataSubscription = terminal.onData((data) => connection.sendInput(data))
     const resizeSubscription = terminal.onResize(({ cols, rows }) => {
       setDimensions({ cols, rows })
@@ -160,50 +139,20 @@ export function TerminalPanel({
       dataSubscription.dispose()
       resizeSubscription.dispose()
       connection.dispose()
+      registerDispose(null)
       terminal.dispose()
       connectionRef.current = null
       terminalRef.current = null
     }
-  }, [session.id, token])
+  }, [registerDispose, session.id, token])
 
   useEffect(() => {
     themeRef.current = theme
     if (terminalRef.current) terminalRef.current.options.theme = terminalThemes[theme]
   }, [theme])
 
-  useEffect(() => {
-    const handleFullscreen = () => setFullscreen(document.fullscreenElement === workspaceRef.current)
-    document.addEventListener('fullscreenchange', handleFullscreen)
-    return () => document.removeEventListener('fullscreenchange', handleFullscreen)
-  }, [])
-
-  async function toggleFullscreen() {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen()
-      else if (workspaceRef.current) await workspaceRef.current.requestFullscreen()
-    } catch {
-      setError('当前浏览器无法进入全屏模式。')
-    }
-  }
-
   return (
-    <section className="terminal-workspace" ref={workspaceRef} aria-label={`${session.name} Terminal`}>
-      <TerminalToolbar
-        deleting={deleting}
-        fullscreen={fullscreen}
-        hostname={hostname}
-        restarting={restarting}
-        onDelete={onDelete}
-        onFullscreen={() => void toggleFullscreen()}
-        onReconnect={() => {
-          setError(null)
-          onReconnect()
-        }}
-        onRestart={onRestart}
-        onStop={onStop}
-        session={session}
-        stopping={stopping}
-      />
+    <>
       <div className="terminal-body">
         {error && <div className="terminal-error" role="alert">{error}</div>}
         <div
@@ -220,6 +169,6 @@ export function TerminalPanel({
         </div>
         <span>{dimensions.cols} × {dimensions.rows}</span>
       </footer>
-    </section>
+    </>
   )
 }

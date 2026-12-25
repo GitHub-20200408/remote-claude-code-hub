@@ -185,7 +185,7 @@ func newWorkspaceTestRouter(t *testing.T, gateway *workspaceAPIGateway) (http.Ha
 	workspaces := workspace.NewManager(workspace.NewStore(db), hosts)
 	workspaces.SetGateway(gateway)
 	sessions := session.NewManager(session.NewStore(db), hosts, workspaces)
-	return NewRouter(hosts, workspaces, sessions, http.NotFoundHandler(), nil), hosts, connectionID
+	return NewRouter(hosts, workspaces, sessions, http.NotFoundHandler(), nil, nil), hosts, connectionID
 }
 
 func getWorkspaceForAPI(t *testing.T, router http.Handler, workspaceID string) workspace.Workspace {

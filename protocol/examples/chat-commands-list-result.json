@@ -1,0 +1,41 @@
+{
+  "protocol_version": "1.0",
+  "message_id": "msg_chat_011",
+  "request_id": "req_chat_005",
+  "type": "chat.commands.list.result",
+  "timestamp": "2026-12-08T10:03:01Z",
+  "payload": {
+    "session_id": "session_001",
+    "commands": [
+      {
+        "name": "model",
+        "description": "Change the active model.",
+        "argument_hint": "<model>",
+        "aliases": [],
+        "builtin": true
+      },
+      {
+        "name": "usage",
+        "description": "Show available usage information.",
+        "argument_hint": "",
+        "aliases": [],
+        "builtin": true
+      },
+      {
+        "name": "rewind",
+        "description": "Restore files to a user message checkpoint.",
+        "argument_hint": "<user_message_id>",
+        "aliases": [],
+        "builtin": true
+      }
+    ],
+    "models": [
+      {
+        "value": "sonnet",
+        "resolved_model": "claude-sonnet-4-5",
+        "display_name": "Sonnet",
+        "description": "Balanced model for coding tasks."
+      }
+    ]
+  }
+}

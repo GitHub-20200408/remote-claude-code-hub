@@ -138,6 +138,129 @@ func TestServiceRoutesSessionCreateCommand(t *testing.T) {
 	}
 }
 
+type recordingChatHandler struct {
+	events       chan json.RawMessage
+	disconnected chan string
+}
+
+func (h *recordingChatHandler) HandleAgentChatEvent(_ string, payload json.RawMessage) error {
+	h.events <- payload
+	return nil
+}
+
+func (h *recordingChatHandler) AgentDisconnected(agentID string) {
+	h.disconnected <- agentID
+}
+
+func TestServiceHandlesChatEventBeforeCommandCorrelation(t *testing.T) {
+	service := newTestService(t)
+	handler := &recordingChatHandler{events: make(chan json.RawMessage, 1), disconnected: make(chan string, 1)}
+	service.SetChatHandler(handler)
+	server := httptest.NewServer(service)
+	defer server.Close()
+	conn := dialAuthenticated(t, server.URL)
+	defer conn.Close()
+	register, _ := newEnvelope("agent.register", "req-register", registerPayload{
+		AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64", Capabilities: []string{"chat"},
+	})
+	if err := conn.WriteJSON(register); err != nil {
+		t.Fatal(err)
+	}
+	var registered envelope
+	if err := conn.ReadJSON(&registered); err != nil {
+		t.Fatal(err)
+	}
+
+	type commandResponse struct {
+		payload json.RawMessage
+		err     error
+	}
+	result := make(chan commandResponse, 1)
+	go func() {
+		payload, err := service.SendCommand(context.Background(), "req-chat-send", "agent-test", "chat.send", "chat.send.accepted", map[string]any{
+			"session_id": "session-1", "client_message_id": "client-1", "text": "hello",
+		})
+		result <- commandResponse{payload: payload, err: err}
+	}()
+	var command envelope
+	if err := conn.ReadJSON(&command); err != nil {
+		t.Fatal(err)
+	}
+	if command.Type != "chat.send" || command.RequestID != "req-chat-send" {
+		t.Fatalf("command = %+v", command)
+	}
+	chatEvent, _ := newEnvelope("chat.event", "", map[string]any{
+		"event_id": "event-1", "session_id": "session-1", "type": "user_message",
+		"timestamp": time.Now().UTC(), "payload": map[string]any{"client_message_id": "client-1", "text": "hello"},
+	})
+	if err := conn.WriteJSON(chatEvent); err != nil {
+		t.Fatal(err)
+	}
+	accepted, _ := newEnvelope("chat.send.accepted", command.RequestID, map[string]any{
+		"session_id": "session-1", "accepted": true, "client_message_id": "client-1",
+	})
+	if err := conn.WriteJSON(accepted); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case payload := <-handler.events:
+		var event map[string]any
+		if err := json.Unmarshal(payload, &event); err != nil || event["event_id"] != "event-1" {
+			t.Fatalf("handled chat event = %s, err=%v", payload, err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("chat.event was not routed to the chat handler")
+	}
+	select {
+	case response := <-result:
+		if response.err != nil {
+			t.Fatal(response.err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(response.payload, &payload); err != nil || payload["accepted"] != true || payload["client_message_id"] != "client-1" {
+			t.Fatalf("accepted response = %s, err=%v", response.payload, err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("chat.event stole the chat.send.accepted correlation")
+	}
+}
+
+func TestServiceRejectsChatEventWithRequestID(t *testing.T) {
+	service := newTestService(t)
+	handler := &recordingChatHandler{events: make(chan json.RawMessage, 1), disconnected: make(chan string, 1)}
+	service.SetChatHandler(handler)
+	server := httptest.NewServer(service)
+	defer server.Close()
+	conn := dialAuthenticated(t, server.URL)
+	defer conn.Close()
+	register, _ := newEnvelope("agent.register", "req-register", registerPayload{
+		AgentID: "agent-test", AgentVersion: "0.1.0", Hostname: "test-host", OS: "linux", Architecture: "amd64", Capabilities: []string{"chat"},
+	})
+	if err := conn.WriteJSON(register); err != nil {
+		t.Fatal(err)
+	}
+	var registered envelope
+	if err := conn.ReadJSON(&registered); err != nil {
+		t.Fatal(err)
+	}
+	event, _ := newEnvelope("chat.event", "req-not-async", map[string]any{
+		"event_id": "event-1", "session_id": "session-1", "type": "completed", "timestamp": time.Now().UTC(), "payload": map[string]any{},
+	})
+	if err := conn.WriteJSON(event); err != nil {
+		t.Fatal(err)
+	}
+	var response envelope
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatal(err)
+	}
+	assertErrorCode(t, response, "INVALID_MESSAGE")
+	select {
+	case payload := <-handler.events:
+		t.Fatalf("chat.event with request_id reached handler: %s", payload)
+	default:
+	}
+}
+
 func newTestService(t *testing.T) *Service {
 	t.Helper()
 	log, err := logger.New("debug", &bytes.Buffer{})

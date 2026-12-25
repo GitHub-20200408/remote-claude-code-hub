@@ -3,6 +3,16 @@ package session
 import "time"
 
 type State string
+type Mode string
+
+const (
+	ModeTerminal Mode = "terminal"
+	ModeChat     Mode = "chat"
+)
+
+func (m Mode) Valid() bool {
+	return m == ModeTerminal || m == ModeChat
+}
 
 const (
 	StateCreating State = "creating"
@@ -20,6 +30,7 @@ type Session struct {
 	HostID           string     `json:"host_id"`
 	WorkspaceID      string     `json:"workspace_id,omitempty"`
 	Name             string     `json:"name"`
+	Mode             Mode       `json:"mode"`
 	State            State      `json:"state"`
 	WorkingDirectory string     `json:"working_directory"`
 	ProcessID        *int       `json:"process_id,omitempty"`
@@ -31,6 +42,7 @@ type Session struct {
 
 type AgentState struct {
 	SessionID        string `json:"session_id"`
+	Mode             Mode   `json:"mode"`
 	State            State  `json:"state"`
 	ProcessID        *int   `json:"process_id,omitempty"`
 	WorkingDirectory string `json:"working_directory"`
