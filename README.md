@@ -23,7 +23,7 @@ remote-claude-code-hub/
 ├── runtime-agent/     # Runtime Agent Go module and local SQLite migrations
 ├── poc/terminal/      # Isolated direct-PTY and tmux Phase 3 PoCs
 ├── protocol/          # JSON Schema and protocol fixtures
-├── deploy/            # Deployment assets for later phases
+├── deploy/            # Production Nginx, systemd, Token and backup assets
 ├── scripts/           # Repository development scripts
 ├── docs/              # Product, architecture, and technical documentation
 └── .github/workflows/ # Continuous integration
@@ -125,10 +125,11 @@ The validator compiles all thirty-six schemas and validates positive and negativ
 - [Terminal transport](docs/technical/terminal-transport.md)
 - [Terminal PTY/tmux PoC](poc/terminal/README.md)
 - [Runtime Host setup](docs/technical/runtime-host-setup.md)
+- [Production deployment](docs/technical/production-deployment.md)
 - [Open questions](docs/architecture/open-questions.md)
 
 ## Current phase and next step
 
 Phase 6 is complete: Terminal and Chat share one Hub Session, Host, Workspace and Claude UUID, but never run concurrently. Switching stops the old mode and resumes the target with the same UUID. Structured Chat supports Markdown/GFM, tool calls/results, multi-turn generation, Stop generating, persistent replay, and explicit Resume after Agent restart. Terminal tmux recovery, Stop/Delete history semantics, and Workspace validation remain intact.
 
-The next phase is Phase 7 hardening. Full user identity, per-user Session ownership, production TLS deployment, credential rotation, and performance targets remain later work.
+Phase 7 deployment assets now cover Nginx HTTPS/WSS, systemd hardening, Token generation/rotation, Agent installation, and WAL-safe SQLite backup/restore. See the production deployment guide for the required perimeter API authentication and cutover checklist. A real domain/certificate deployment and full user identity, per-user Session ownership, independent credential lifecycles, and performance hardening remain later work.

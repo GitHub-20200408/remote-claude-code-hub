@@ -1,0 +1,27 @@
+agent:
+  id: "agent-001"
+  name: "agent-001"
+
+control_plane:
+  url: "wss://hub.example.com/ws/agent"
+  allow_insecure: false
+
+security:
+  token_file: "/etc/remote-claude-agent/agent.token"
+
+runtime:
+  data_dir: "/var/lib/remote-claude-agent"
+  log_dir: "/var/log/remote-claude-agent"
+
+workspace:
+  allowed_directories:
+    - "/srv/claude-projects"
+
+session:
+  max_sessions: 5
+  command: "claude"
+  args: []
+  environment: {}
+
+log:
+  level: "info"

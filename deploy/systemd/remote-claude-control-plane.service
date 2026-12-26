@@ -1,0 +1,38 @@
+[Unit]
+Description=Remote Claude Code Hub Control Plane
+After=network.target
+
+[Service]
+Type=simple
+User=remote-claude
+Group=remote-claude
+ExecStart=/usr/local/bin/remote-claude-control-plane -config /etc/remote-claude-control-plane/config.yaml
+StateDirectory=remote-claude-control-plane
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/remote-claude-control-plane
+Restart=on-failure
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=remote-claude-control-plane
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

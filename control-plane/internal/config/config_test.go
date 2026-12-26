@@ -35,6 +35,16 @@ func TestLoadFile(t *testing.T) {
 	}
 }
 
+func TestLoadProductionTemplate(t *testing.T) {
+	cfg, err := Load(filepath.Join("..", "..", "..", "deploy", "config", "control-plane.yaml"))
+	if err != nil {
+		t.Fatalf("Load() production template error = %v", err)
+	}
+	if cfg.Server.Address != "127.0.0.1:8080" || cfg.AgentAuth.TokenFile == cfg.BrowserAuth.TokenFile || !filepath.IsAbs(cfg.Storage.Path) {
+		t.Fatalf("unsafe production template: %+v", cfg)
+	}
+}
+
 func TestLoadRejectsUnknownFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("unknown: true\n"), 0o600); err != nil {

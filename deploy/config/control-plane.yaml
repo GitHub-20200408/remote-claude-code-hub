@@ -1,0 +1,16 @@
+server:
+  address: "127.0.0.1:8080"
+  read_header_timeout_seconds: 5
+  shutdown_timeout_seconds: 10
+
+agent_auth:
+  token_file: "/etc/remote-claude-control-plane/agent.token"
+
+browser_auth:
+  token_file: "/etc/remote-claude-control-plane/browser.token"
+
+storage:
+  path: "/var/lib/remote-claude-control-plane/control-plane.db"
+
+log:
+  level: "info"

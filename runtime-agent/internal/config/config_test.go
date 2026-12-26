@@ -32,6 +32,16 @@ func TestLoadFile(t *testing.T) {
 	}
 }
 
+func TestLoadProductionTemplate(t *testing.T) {
+	cfg, err := Load(filepath.Join("..", "..", "..", "deploy", "config", "runtime-agent.yaml"))
+	if err != nil {
+		t.Fatalf("Load() production template error = %v", err)
+	}
+	if cfg.ControlPlane.AllowInsecure || !filepath.IsAbs(cfg.Security.TokenFile) || !filepath.IsAbs(cfg.Runtime.DataDir) || len(cfg.Workspace.AllowedDirectories) == 0 {
+		t.Fatalf("unsafe production template: %+v", cfg)
+	}
+}
+
 func TestLoadAllowsExplicitInsecureDevelopmentURL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	data := []byte("control_plane:\n  url: ws://localhost:8080/ws/agent\n  allow_insecure: true\nsecurity:\n  token_file: /tmp/agent-token\n")

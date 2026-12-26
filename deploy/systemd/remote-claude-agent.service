@@ -1,0 +1,42 @@
+[Unit]
+Description=Remote Claude Code Hub Runtime Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=<RUNTIME_USER>
+Group=<RUNTIME_GROUP>
+Environment=HOME=<RUNTIME_HOME>
+Environment=PATH=<RUNTIME_HOME>/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TMUX_TMPDIR=/var/lib/remote-claude-agent/tmux
+ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/remote-claude-agent/tmux
+ExecStart=/usr/local/bin/remote-claude-agent -config /etc/remote-claude-agent/config.yaml
+StateDirectory=remote-claude-agent
+StateDirectoryMode=0700
+LogsDirectory=remote-claude-agent
+LogsDirectoryMode=0750
+KillMode=process
+Restart=on-failure
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=remote-claude-agent
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=false
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
