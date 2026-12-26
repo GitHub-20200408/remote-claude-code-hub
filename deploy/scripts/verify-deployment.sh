@@ -11,7 +11,7 @@ usage() {
 usage:
   ${0##*/} static
   ${0##*/} self-test
-  ${0##*/} live --url https://DOMAIN [--netrc-file PATH]
+  ${0##*/} live --url https://DOMAIN [--netrc-file PATH] [--http-url http://DOMAIN:PORT]
 EOF
 }
 
@@ -263,15 +263,17 @@ PY
 }
 
 run_live() {
-  local url="" netrc_file=""
+  local url="" netrc_file="" http_origin=""
   while (($# > 0)); do
     case "$1" in
-      --url|--netrc-file)
+      --url|--netrc-file|--http-url)
         (($# >= 2)) || { usage; exit 2; }
         if [[ "$1" == "--url" ]]; then
           url="$2"
-        else
+        elif [[ "$1" == "--netrc-file" ]]; then
           netrc_file="$2"
+        else
+          http_origin="$2"
         fi
         shift 2
         ;;
@@ -280,13 +282,17 @@ run_live() {
   done
   [[ -n "$url" ]] || { usage; exit 2; }
   [[ "$url" =~ ^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]+)?/?$ ]] || die "--url must be exactly an HTTPS origin such as https://hub.example.com"
+  if [[ -z "$http_origin" ]]; then
+    http_origin="http://${url#https://}"
+  fi
+  [[ "$http_origin" =~ ^http://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]+)?/?$ ]] || die "--http-url must be exactly an HTTP origin such as http://hub.example.com:8080"
+  http_origin="${http_origin%/}"
   if [[ -n "$netrc_file" ]]; then
     [[ -f "$netrc_file" && -r "$netrc_file" ]] || die "netrc file is not readable: $netrc_file"
   fi
   command -v curl >/dev/null 2>&1 || die "curl is required for live verification"
 
-  local https_origin="${url%/}" http_origin="http://${url#https://}"
-  http_origin="${http_origin%/}"
+  local https_origin="${url%/}"
   local curl_options=(
     --disable --silent --show-error --fail
     --connect-timeout 10 --max-time 30

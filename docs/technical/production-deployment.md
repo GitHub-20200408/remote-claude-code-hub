@@ -251,6 +251,8 @@ bash deploy/scripts/verify-deployment.sh live \
   --url https://hub.example.com --netrc-file /absolute/path/netrc
 ```
 
+高端口隔离演练可额外指定 `--http-url http://localhost:18080`；使用标准 80/443 的生产环境无需该参数。
+
 上线前还必须通过真实 UI/协议完成：
 
 - 未认证请求被外围鉴权拒绝，证书链和 HTTP→HTTPS 正常。
