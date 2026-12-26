@@ -52,7 +52,7 @@ An Agent process restart destroys its in-memory cache and terminal stream state.
 
 Stopping a Session kills only its named tmux Session, closes its terminal reader, and preserves the existing stopped-state and command idempotency behavior. Natural pane exit records `pane_dead_status` where available and emits `session.exited`.
 
-Restart is distinct from Reconnect: it is available only for stopped, exited, or failed Sessions. Control Plane closes old Browser attachments, and the Browser opens a fresh Terminal connection after restart. Claude starts with `--resume` and the Session's stable UUID, so the task conversation continues even though terminal redraw history is not reconstructed. The new Agent stream starts at sequence 1; `reset=true` clears xterm before replay. Deleting a Session closes its Browser attachments with a non-retryable error and rejects late output after the Control Plane record is removed. Optional Claude history deletion does not alter Terminal sequence or replay rules.
+Restart is distinct from Reconnect: it is available only for stopped, exited, or failed Sessions. Control Plane closes old Browser attachments, and the Browser opens a fresh Terminal connection after restart. Claude keeps the Session's stable UUID: an existing conversation starts with `--resume <uuid>`, while an empty conversation starts with `--session-id <uuid>`. A history-inspection failure starts no replacement process. The new Agent stream starts at sequence 1; `reset=true` clears xterm before replay. Deleting a Session closes its Browser attachments with a non-retryable error and rejects late output after the Control Plane record is removed. Optional Claude history deletion does not alter Terminal sequence or replay rules.
 
 ## Verification
 

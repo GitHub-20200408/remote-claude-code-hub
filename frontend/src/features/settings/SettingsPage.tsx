@@ -39,17 +39,17 @@ export function SettingsPage({ view, theme, token, onThemeChange, onTokenChange,
   if (view === 'security') {
     return (
       <div className="page settings-page">
-        <header className="page-header"><div><h1>Security</h1><p>管理当前页面用于连接 Terminal 的凭证。</p></div></header>
+        <header className="page-header"><div><h1>Security</h1><p>管理当前页面用于 Terminal 和 Chat WebSocket 连接的 Browser Token。</p></div></header>
         <section className="settings-section is-stacked" aria-labelledby="terminal-access-heading">
           <div>
-            <h2 id="terminal-access-heading">Terminal access</h2>
-            <p>Token 仅用于首条 attach 消息，不会写入 URL、本地存储或日志。</p>
+            <h2 id="terminal-access-heading">Browser access</h2>
+            <p>Browser Token 仅用于 Terminal/Chat 的首条 attach 消息，不代替 API 鉴权；不会写入 URL、本地存储或日志。</p>
           </div>
           <Input
             autoComplete="off"
-            hint={`仅保留在当前页面内存，不会保存。${token ? ' 更改只会影响之后打开的 Terminal。' : ''}`}
+            hint={`仅保留在当前页面内存，不会保存。${token ? ' 更改只会影响之后建立的 Terminal/Chat 连接。' : ''}`}
             id="terminal-token"
-            label="Terminal Token"
+            label="Browser Token"
             onChange={(event) => onTokenChange(event.target.value)}
             placeholder="输入连接令牌"
             spellCheck={false}
@@ -72,11 +72,15 @@ export function SettingsPage({ view, theme, token, onThemeChange, onTokenChange,
       <section className="about-content">
         <span className="about-mark" aria-hidden="true">R</span>
         <h2>Remote Claude Code Hub</h2>
-        <p>一个以 Claude 工作方式为核心的远程 AI Agent 工作空间。当前版本提供 Host 管理、持久化 Sessions 与 Web Terminal。</p>
+        <p>一个以 Claude 工作方式为核心的远程 AI Agent 工作空间。当前版本提供 Host 与 Workspace 管理、持久化 Sessions、Web Terminal、结构化 Agent Chat、斜杠命令和 Host 离线安全删除。</p>
         <dl>
-          <div><dt>Version</dt><dd>V1 · Phase 4</dd></div>
+          <div><dt>Version</dt><dd>V1 · Phase 7 部署基线</dd></div>
           <div><dt>Terminal</dt><dd>xterm.js · Binary Frame v1</dd></div>
+          <div><dt>Chat</dt><dd>Structured Agent Chat · Slash Commands</dd></div>
           <div><dt>Runtime</dt><dd>tmux · Claude Code</dd></div>
+          <div><dt>Deployment</dt><dd>Nginx · HTTPS/WSS · systemd 部署资产</dd></div>
+          <div><dt>Operations</dt><dd>Token 生成/轮换 · SQLite 备份/恢复</dd></div>
+          <div><dt>Access</dt><dd>共享凭证 · 多用户身份与细粒度权限待完善</dd></div>
         </dl>
       </section>
     </div>

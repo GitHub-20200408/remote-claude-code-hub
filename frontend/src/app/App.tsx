@@ -158,7 +158,7 @@ export function App() {
   const hostDeleteSessions = hostDelete ? sessions.filter((session) => session.host_id === hostDelete.host.id) : []
   const hostDeleteRunningCount = hostDeleteSessions.filter((session) => session.state === 'running').length
   const title = view === 'terminal'
-    ? (selectedSession?.name ?? 'Terminal')
+    ? (selectedSession?.name ?? 'Session')
     : ({ home: 'Home', sessions: 'Sessions', hosts: 'Hosts', workspaces: 'Workspaces', general: 'General', security: 'Security', about: 'About' } as const)[view]
 
   useEffect(() => {
@@ -498,7 +498,7 @@ export function App() {
         action={<Button onClick={() => setView('sessions')}>选择 Session</Button>}
         description="从 Sessions 列表选择要连接的持久化工作区。"
         icon="terminal"
-        title="终端尚未附着"
+        title="Session 尚未附着"
       />
     )
   } else {
@@ -601,10 +601,10 @@ export function App() {
       </Dialog>
 
       <Dialog
-        description={tokenTarget ? `${tokenTarget.restart ? '恢复同一 Claude 会话并连接' : '连接'}「${tokenTarget.session.name}」的远端持久化终端。` : '连接远端持久化终端。'}
+        description={tokenTarget ? `${tokenTarget.restart ? '恢复同一 Claude 会话并连接' : '连接'}「${tokenTarget.session.name}」的远端持久化 Session。` : '连接远端持久化 Session。'}
         onClose={() => setTokenTarget(null)}
         open={tokenTarget !== null}
-        title={tokenTarget?.restart ? '恢复 Session' : '连接 Terminal'}
+        title={tokenTarget?.restart ? '恢复 Session' : '连接 Session'}
       >
         <form className="dialog-form" onSubmit={connectWithToken}>
           <Input
@@ -612,7 +612,7 @@ export function App() {
             autoFocus
             hint="仅保留在当前页面内存，不会保存。"
             id="terminal-token"
-            label="Terminal Token"
+            label="Browser Token"
             onChange={(event) => setToken(event.target.value)}
             placeholder="输入连接令牌"
             spellCheck={false}
@@ -622,7 +622,7 @@ export function App() {
           <div className="dialog-actions">
             <Button onClick={() => setTokenTarget(null)}>取消</Button>
             <Button disabled={!token} type="submit" variant="primary">
-              {tokenTarget?.restart ? '恢复并打开' : '连接 Terminal'}
+              {tokenTarget?.restart ? '恢复并打开' : '连接 Session'}
             </Button>
           </div>
         </form>

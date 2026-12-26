@@ -1,6 +1,8 @@
 # Remote Claude Code Hub
 
-Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository contains the **completed Phase 6 structured Agent Chat** with exclusive Terminal/Chat switching, validated Workspaces, persistent ChatEvent replay, and tmux-backed Claude Code Sessions, not the complete V1 product.
+**[English](README.md) | [简体中文](README.zh-CN.md)**
+
+Remote Claude Code Hub is a Web/PWA platform for managing Claude Code sessions on remote Linux hosts. This repository contains the **completed Phase 6 structured Agent Chat** with exclusive Terminal/Chat switching, validated Workspaces, persistent ChatEvent replay, and tmux-backed Claude Code Sessions, plus **Phase 7 production deployment assets**. Full V1 multi-user hardening remains incomplete.
 
 The authoritative product and implementation baseline is [`docs/REMOTE_CLAUDE_CODE_HUB_V1.md`](docs/REMOTE_CLAUDE_CODE_HUB_V1.md).
 
@@ -9,7 +11,7 @@ The authoritative product and implementation baseline is [`docs/REMOTE_CLAUDE_CO
 - **Frontend:** React, TypeScript, Vite, PWA, Host/Workspace/Session management, exclusive xterm.js Terminal and Markdown Chat, tool details, Stop generating, resize, replay, and reconnect.
 - **Control Plane:** Go modular monolith with persistent Host/Workspace/Session records, ChatEvent sequences and replay, management APIs, Agent command routing, and reconnect reconciliation.
 - **Runtime Agent:** Go module with WSS transport, independent SQLite storage, Workspace allow-list validation, tmux-backed Terminal, official CLI NDJSON Chat subprocesses, mode switching, persistent command idempotency, and mode-aware recovery.
-- **Protocol:** thirty-six language-neutral JSON Schema definitions plus a versioned Terminal Binary Frame specification.
+- **Protocol:** forty language-neutral JSON Schema definitions plus a versioned Terminal Binary Frame specification.
 - **Terminal PoC:** independent direct-PTY and tmux Go packages retained as Phase 3 evidence; ADR-013 selects tmux for production.
 
 The browser connects only to the Control Plane. Runtime Agents actively connect over WSS. The two SQLite databases are independent, and Runtime Agents never access Control Plane storage.
@@ -113,7 +115,7 @@ Local configuration, databases, and token files under `data/` are ignored by Git
 npm run test:protocol
 ```
 
-The validator compiles all thirty-six schemas and validates positive and negative fixtures. See [Agent Protocol](docs/technical/agent-protocol.md) and [Session Lifecycle](docs/technical/session-lifecycle.md).
+The validator compiles all forty schemas and validates positive and negative fixtures. See [Agent Protocol](docs/technical/agent-protocol.md) and [Session Lifecycle](docs/technical/session-lifecycle.md).
 
 ## Documentation
 

@@ -60,9 +60,12 @@ deploy/
 
 ## 4. 安装 Control Plane
 
-以下命令在 Control Plane 服务器执行：
+以下命令在 Control Plane 服务器执行。先安装 Token 生成所需的 OpenSSL：
 
 ```sh
+sudo apt-get update
+sudo apt-get install -y openssl
+
 sudo useradd --system --user-group \
   --home-dir /var/lib/remote-claude-control-plane \
   --shell /usr/sbin/nologin remote-claude

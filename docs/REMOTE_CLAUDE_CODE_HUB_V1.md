@@ -1787,6 +1787,7 @@ agent:
 
 control_plane:
   url: "wss://hub.example.com/ws/agent"
+  allow_insecure: false
 
 security:
   token_file: "/etc/remote-claude-agent/token"
@@ -1802,8 +1803,9 @@ workspace:
 
 session:
   max_sessions: 5
-  default_cols: 120
-  default_rows: 36
+  command: "claude"
+  args: []
+  environment: {}
 ```
 
 配置中的 Token 必须通过安全方式注入，不能直接提交到 Git。
@@ -2112,7 +2114,7 @@ V1 初步目标：
 
 # 19. ADR 架构决策记录
 
-以下为当前已确定的架构决策。
+以下为基线编制时的规划状态；各项决策的当前状态与实施结果以 [`architecture/architecture-decisions.md`](architecture/architecture-decisions.md) 为准。
 
 | ADR     | 决策                             | 状态      |
 | :------ | :----------------------------- | :------ |

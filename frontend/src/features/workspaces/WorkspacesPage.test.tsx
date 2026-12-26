@@ -133,6 +133,8 @@ describe('NewSessionDialog workspace selection', () => {
 
     expect(markup).toContain('id="session-host"')
     expect(markup).toContain('id="session-workspace"')
+    expect(markup).toContain('持久化 Claude Session')
+    expect(markup).toContain('Terminal 与结构化 Chat')
     expect(markup).toContain('正在加载 Workspaces')
     expect(markup).not.toContain('id="working-directory"')
     expect(markup).not.toContain('name="working_directory"')

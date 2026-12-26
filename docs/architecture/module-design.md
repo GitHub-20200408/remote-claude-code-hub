@@ -18,7 +18,7 @@ Control Plane module path: `github.com/remote-claude-code-hub/control-plane`.
 - `internal/terminal`: Browser authentication, Session/Host ownership checks, Agent attach commands, bounded pre-attach buffering, ordered replay, live Binary Frame forwarding, resize/detach, and disconnect cleanup.
 - `internal/chat`: Browser Chat authentication, Agent Chat commands, sequenced transactional ChatEvent storage, replay/pending/live ordering, deduplication, and disconnect cleanup.
 - `internal/websocket`: bounded Text/Binary WebSocket reads, synchronized writes, and Browser upgrades with Origin checks.
-- `internal/api`: health, Host, Session, Browser Terminal and Browser Chat routes; handlers contain HTTP/WebSocket translation only.
+- `internal/api`: health, Host, Workspace, Session, Browser Terminal and Browser Chat routes; handlers contain HTTP/WebSocket translation only.
 
 The Session Manager defines its Agent gateway interface. The Agent Service implements it, avoiding a reverse business dependency. Terminal and Chat Gateways depend on narrow Agent and Session ownership interfaces rather than the database. Agent-originated updates include Host ownership checks; Browser input is accepted only for its attached Session and current mode. Agent disconnects close affected Browser attachments without stopping remote Sessions.
 

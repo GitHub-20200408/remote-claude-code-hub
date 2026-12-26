@@ -11,8 +11,8 @@ The V1 baseline fixes the following decisions. Phase 6 resolves ADR-014 with the
 | ADR-005 | SQLite for V1 persistence | Accepted | Control Plane Host/Session state uses migration-managed SQLite. |
 | ADR-006 | Agent actively connects to Control Plane | Accepted | Runtime Agent initiates the connection; no public inbound Agent service exists. |
 | ADR-007 | Use WSS long connections | Accepted | Authenticated WSS, heartbeat, command routing, and reconnect are implemented. |
-| ADR-008 | Protocol is language-independent | Accepted | Thirty-six JSON Schemas plus the language-neutral Binary Frame specification are authoritative and fixture-tested. |
-| ADR-009 | Browser terminal uses xterm.js | Accepted | Dependency is installed; UI integration is Phase 4. |
+| ADR-008 | Protocol is language-independent | Accepted | Forty JSON Schemas plus the language-neutral Binary Frame specification are authoritative and fixture-tested. |
+| ADR-009 | Browser terminal uses xterm.js | Accepted | xterm.js is integrated into the Browser Terminal with Binary Frame, resize, replay, and reconnect support. |
 | ADR-010 | Terminal data uses Binary Frame | Accepted | Versioned 20-byte headers, big-endian output sequences, 64 KiB payload limits, bounded replay, and reset semantics are implemented. |
 | ADR-011 | No microservices in V1 | Accepted | Control Plane remains one modular monolith. |
 | ADR-012 | No local filesystem mounting in V1 | Accepted | No mount or remote-filesystem feature is introduced. |

@@ -75,7 +75,7 @@ export function NewSessionDialog({ open, hosts, creating, onClose, onCreate }: N
 
   return (
     <Dialog
-      description="选择在线 Host 和已验证 Workspace，即可进入持久化终端。"
+      description="选择在线 Host 和已验证 Workspace，创建持久化 Claude Session，支持 Terminal 与结构化 Chat。"
       onClose={closeDialog}
       open={open}
       title="New Session"

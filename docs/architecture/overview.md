@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 6 adds structured Agent Chat to the same Hub Session as Web Terminal. Official Claude CLI NDJSON supplies Assistant Markdown, tool calls/results, status, errors and completion. Terminal and Chat switch exclusively while retaining Host, Workspace, Claude UUID, Stop/Restart/Delete, reconnect and persistence semantics. Phase 5 Workspace validation and Phase 4 tmux Terminal behavior remain intact.
+Phase 6 adds structured Agent Chat to the same Hub Session as Web Terminal. Official Claude CLI NDJSON supplies Assistant Markdown, tool calls/results, status, errors and completion. Terminal and Chat switch exclusively while retaining Host, Workspace, Claude UUID, Stop/Restart/Delete, reconnect and persistence semantics. Phase 5 Workspace validation and Phase 4 tmux Terminal behavior remain intact. Phase 7 adds production deployment assets for Nginx HTTPS/WSS, systemd hardening, Token lifecycle, Agent installation, and WAL-safe SQLite backup/restore; real cutover and full multi-user identity remain future work.
 
 ## Current topology
 
@@ -32,9 +32,9 @@ The browser never connects directly to a Runtime Agent. Control Plane and Agent 
 | Component | Current implementation | Explicitly deferred |
 | --- | --- | --- |
 | Frontend | React/TypeScript/Vite/PWA, Host/Workspace/Session UI, exclusive Terminal/Chat workspace, xterm.js, Markdown/GFM, tool details, reconnect and replay | Full user identity |
-| Control Plane | Persistent Host/Workspace/Session records and APIs, mode switching, command correlation, Terminal/Chat Gateways, ownership checks, ChatEvent persistence and replay | Full user authentication, Host CRUD |
+| Control Plane | Persistent Host/Workspace/Session records and APIs, mode switching, command correlation, Terminal/Chat Gateways, ownership checks, ChatEvent persistence and replay | Full user authentication, manual Host creation/update |
 | Runtime Agent | WSS transport, local SQLite, Workspace validation, tmux Terminal lifecycle, direct Chat subprocess, NDJSON mapping, interrupt, mode-aware recovery | Filesystem sandbox beyond Session cwd validation |
-| Protocol | Thirty-six schemas plus Binary Frame v1 for connection, Session, Terminal, Chat and Workspace | Partial/token streaming |
+| Protocol | Forty schemas plus Binary Frame v1 for connection, Session, Terminal, Chat and Workspace | Partial/token streaming |
 | Terminal PoC | Independent direct-PTY/tmux implementations, all Linux scenarios, resource comparison, real Claude Code startup, accepted ADR-013 | Production code uses the selected tmux backend |
 
 ## Module boundaries
