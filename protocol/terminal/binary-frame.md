@@ -1,48 +1,48 @@
-# Terminal Binary Frame v1
+# 终端二进制帧 v1
 
-Terminal input and output use one WebSocket binary message per frame. Control messages remain JSON text messages.
+终端输入和输出每帧使用一条 WebSocket 二进制消息。控制消息仍为 JSON 文本消息。
 
-## Layout
+## 布局
 
-All integer fields are unsigned and big-endian.
+所有整数字段均采用无符号大端序。
 
-| Offset | Size | Field | Rule |
+| 偏移 | 大小 | 字段 | 规则 |
 | ---: | ---: | --- | --- |
-| 0 | 2 | Magic | ASCII `RC` (`0x52 0x43`) |
-| 2 | 1 | Version | `0x01` |
-| 3 | 1 | Type | `0x01` input, `0x02` output |
-| 4 | 1 | Flags | Must be zero in v1 |
-| 5 | 1 | Session ID length | 1–255 bytes |
-| 6 | 2 | Reserved | Must be zero in v1 |
-| 8 | 8 | Sequence | Output starts at 1; input must use 0 |
-| 16 | 4 | Payload length | 0–65,536 bytes |
-| 20 | variable | Session ID | UTF-8 bytes; implementations use printable IDs |
-| 20 + ID length | variable | Payload | Raw terminal bytes |
+| 0 | 2 | Magic（魔数） | ASCII `RC`（`0x52 0x43`） |
+| 2 | 1 | Version（版本） | `0x01` |
+| 3 | 1 | Type（类型） | `0x01` 输入，`0x02` 输出 |
+| 4 | 1 | Flags（标志） | v1 中必须为零 |
+| 5 | 1 | Session ID length（Session ID 长度） | 1–255 字节 |
+| 6 | 2 | Reserved（保留字段） | v1 中必须为零 |
+| 8 | 8 | Sequence（序列） | 输出从 1 开始；输入必须使用 0 |
+| 16 | 4 | Payload length（载荷长度） | 0–65,536 字节 |
+| 20 | 可变 | Session ID | UTF-8 字节；实现使用可打印 ID |
+| 20 + ID length | 可变 | Payload（载荷） | 原始终端字节 |
 
-The frame length must equal `20 + session_id_length + payload_length`. Truncated, trailing, overflowing, unknown-version, nonzero-reserved, nonzero-flag, invalid-type, empty-ID, oversized, input-with-nonzero-sequence, and output-with-zero-sequence frames are invalid.
+帧长度必须等于 `20 + session_id_length + payload_length`。截断、尾部多余、溢出、版本未知、保留字段非零、标志非零、类型无效、ID 为空、尺寸超限、输入序列非零以及输出序列为零的帧均无效。
 
-## Limits and backpressure
+## 限制与背压
 
-- Maximum payload: 65,536 bytes.
-- Maximum Session ID: 255 bytes.
-- Maximum encoded frame: 65,811 bytes.
-- Senders use bounded writes with deadlines. Receivers do not create unbounded output queues.
-- A slow or failed connection is closed rather than allowing unlimited memory growth.
+- 最大载荷：65,536 字节。
+- 最大 Session ID：255 字节。
+- 最大编码帧：65,811 字节。
+- 发送方使用带截止时间的有界写入。接收方不得创建无界的输出队列。
+- 对于缓慢或失败的连接，应将其关闭，而不是允许内存无限增长。
 
-## Sequence and replay
+## 序列与重放
 
-- Output sequence is monotonic within one Agent terminal stream and starts at 1.
-- Input sequence is always 0.
-- `terminal.attach.after_sequence` requests outputs newer than the supplied value.
-- The Agent maintains at most 2 MiB of recent output per Session in memory.
-- `terminal.attached.reset=true` requires the Browser to clear xterm.js and reset its last applied output sequence to 0 before applying replay/live output.
-- Reset is required when the requested sequence is ahead of the stream, older than the retained cache, or belongs to a previous Agent process.
-- Replayed and live frames are deduplicated by sequence. After an Agent restart, the tmux redraw provides the current terminal image; output produced while the Agent was down is not guaranteed beyond that redraw.
+- 在同一 Agent（代理）终端流内，输出序列单调递增，并从 1 开始。
+- 输入序列始终为 0。
+- `terminal.attach.after_sequence` 请求序列号大于所提供值的输出。
+- Agent 在内存中为每个 Session（会话）最多保留 2 MiB 的近期输出。
+- `terminal.attached.reset=true` 要求 Browser（浏览器）清空 xterm.js 终端，并在应用重放或实时输出之前，将其最后应用的输出序列重置为 0。
+- 当请求的序列超前于当前流、早于保留缓存的范围，或属于此前的 Agent 进程时，必须重置。
+- 重放帧和实时帧按序列去重。Agent 重启后，tmux 重绘提供当前终端图像；除该重绘所呈现的内容外，不保证还能恢复 Agent 停机期间产生的其他输出。
 
-## Compatibility
+## 兼容性
 
-Readers reject unsupported versions and nonzero reserved/flag bits instead of guessing their meaning. A future version may define flags or a different header. V1 never reuses a Session ID with a restarted output sequence while retaining the old stream identity; reset handles this transition.
+读取方拒绝不支持的版本以及非零的保留位或标志位，而不是猜测其含义。未来版本可以定义标志或使用不同的头部。V1 绝不会在保留旧流标识的情况下，复用某个 Session ID 并重新开始其输出序列；重置用于处理这种过渡。
 
-## Security and routing
+## 安全与路由
 
-Binary frames do not carry credentials. Browser authentication occurs in the first `terminal.attach` JSON message. Control Plane validates that the frame Session matches the authenticated attachment and that the Session belongs to the connected Agent Host. Agents accept input only for locally attached Sessions. Tokens must never appear in URLs, frames, logs, or fixtures.
+二进制帧不携带凭据。Browser 身份验证在首条 `terminal.attach` JSON 消息中进行。Control Plane（控制面）验证帧中的 Session 与已通过身份验证的附着关系相匹配，并验证该 Session 属于已连接的 Agent Host（代理主机）。Agent 仅接受本地已附着 Session 的输入。令牌绝不得出现在 URL、帧、日志或测试夹具中。

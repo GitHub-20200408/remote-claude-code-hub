@@ -1,69 +1,69 @@
-# Terminal Transport
+# Terminal 传输
 
-## Data path
+## 数据路径
 
 ```text
 xterm.js
-  | JSON control + Binary Frame over WebSocket
+  | 通过 WebSocket 传输 JSON 控制消息和 Binary Frame
   v
 Control Plane Terminal Gateway
-  | JSON control + Binary Frame over the authenticated Agent WebSocket
+  | 通过经过身份验证的 Agent WebSocket 传输 JSON 控制消息和 Binary Frame
   v
 Runtime Agent Session Manager / Terminal Manager
-  | PTY attach
+  | PTY 挂接
   v
-Agent-managed tmux Session -> Claude Code CLI
+Agent 管理的 tmux Session -> Claude Code CLI
 ```
 
-Browser connections only reach Control Plane. Terminal data never bypasses the Agent connection or goes directly from Browser to tmux.
+Browser 连接只能到达 Control Plane。Terminal 数据绝不会绕过 Agent 连接，也不会从 Browser 直接传往 tmux。
 
-## Control messages
+## 控制消息
 
-- `terminal.attach` / `terminal.attached` establishes or resumes a terminal stream.
-- `terminal.resize` changes the attached PTY and tmux window, limited to 500 columns by 200 rows.
-- `terminal.detach` releases the Browser route without stopping the Agent terminal reader, tmux Session, or Claude process.
+- `terminal.attach` / `terminal.attached` 建立或恢复终端流。
+- `terminal.resize` 更改所挂接 PTY 和 tmux 窗口的大小，最大限制为 500 列、200 行。
+- `terminal.detach` 释放 Browser 路由，而不停止 Agent 终端读取器、tmux Session 或 Claude 进程。
 
-Control messages use the common JSON Envelope. Input and output use [Binary Frame v1](../../protocol/terminal/binary-frame.md), with a 20-byte big-endian header, variable-length Session ID, output sequence, and at most 64 KiB payload per frame.
+控制消息使用通用 JSON Envelope。输入和输出使用 [Binary Frame v1](../../protocol/terminal/binary-frame.md)，具有 20 字节大端标头、可变长度 Session ID、输出序号，且每帧载荷最大为 64 KiB。
 
-## Authentication and routing
+## 身份验证和路由
 
-The Browser sends its Terminal Token only in the first `terminal.attach` payload. Control Plane compares it with the token loaded from `browser_auth.token_file` using a constant-time comparison, then removes it before forwarding the attach to the Agent. Tokens are not accepted in URLs, Binary Frames, examples, or logs.
+Browser 仅在首个 `terminal.attach` 载荷中发送其 Browser Token。Control Plane 使用恒定时间比较，将其与从 `browser_auth.token_file` 加载的令牌进行比较，然后在将 attach 转发给 Agent 之前移除该令牌。URL、Binary Frame、示例或日志中均不接受令牌。
 
-This is a single administrative Terminal credential for V1, not per-user authentication or per-user Session ownership. Full identity and token lifecycle hardening remain Phase 7 work.
+这是 V1 的单个管理 Terminal 凭据，而不是按用户划分的身份验证或 Session 归属。完整身份和令牌生命周期加固仍属于 第 7 阶段 的工作。
 
-Control Plane binds each Browser attachment to the Session and its Host. It rejects input for another Session, output from another Agent, and unknown Session routes. The Agent accepts input only for a locally attached tmux Session. Session state events retain the existing Host ownership check.
+Control Plane 将每个 Browser 挂接绑定到 Session 及其 Host。它会拒绝发往其他 Session 的输入、来自其他 Agent 的输出以及未知的 Session 路由。Agent 仅接受发往本地已挂接 tmux Session 的输入。Session 状态事件保留现有的 Host 归属检查。
 
-## Output cache, replay, and backpressure
+## 输出缓存、重放和背压
 
-- Each Agent terminal stream retains at most 2 MiB of recent output in memory.
-- Output sequences start at 1 for each new Agent terminal stream.
-- `after_sequence` requests replay newer than the last Browser-applied frame.
-- Control Plane buffers at most 2 MiB while an attach response is in flight, then sorts and deduplicates pending output before switching to live forwarding.
-- Replayed and live frames with an already applied sequence are discarded.
-- Writes have five-second deadlines. Slow or failed connections are closed rather than creating unbounded queues.
+- 每个 Agent 终端流在内存中最多保留 2 MiB 的最近输出。
+- 对于每个新的 Agent 终端流，输出序号均从 1 开始。
+- `after_sequence` 请求重放晚于 Browser 最后应用帧的输出。
+- 在 attach 响应尚未完成时，Control Plane 最多缓冲 2 MiB，然后在切换到实时转发之前对待处理输出排序并去重。
+- 已应用序号的重放帧和实时帧会被丢弃。
+- 写入截止时间为五秒。缓慢或失败的连接会被关闭，而不是创建无界队列。
 
-`reset=true` means the Browser must clear xterm.js and reset its local sequence to zero before applying output. Reset occurs when the requested sequence is ahead of the Agent stream or older than the retained cache.
+`reset=true` 表示 Browser 必须先清除 xterm.js 并将其本地序号重置为零，再应用输出。当请求的序号超前于 Agent 流或早于保留的缓存时，就会发生重置。
 
-## Disconnect and Agent restart
+## 断连和 Agent 重启
 
-Closing a Browser tab does not stop Claude: the Agent keeps its tmux attach reader and bounded cache alive. Reopening the Browser replays missing output where retained and continues input/output.
+关闭 Browser 标签页不会停止 Claude：Agent 会保持其 tmux attach 读取器和有界缓存运行。重新打开 Browser 时，会重放缓存中保留的缺失输出，并继续输入/输出。
 
-An Agent process restart destroys its in-memory cache and terminal stream state. The tmux Session remains. On the next attach, the Agent restores process monitoring, changes the local Session from `unknown` to `running`, attaches a new PTY, and returns `reset=true`. The Browser clears and displays the tmux redraw. Output produced while the Agent was down is not guaranteed beyond the current tmux terminal image.
+Agent 进程重启会销毁其内存缓存和终端流状态，但 tmux Session 会保留。下次 attach 时，Agent 恢复进程监控，将本地 Session 从 `unknown` 更改为 `running`，挂接新的 PTY，并返回 `reset=true`。Browser 清除内容并显示 tmux 重绘画面。对于 Agent 停机期间产生的输出，超出当前 tmux 终端画面之外的部分不予保证。
 
-Stopping a Session kills only its named tmux Session, closes its terminal reader, and preserves the existing stopped-state and command idempotency behavior. Natural pane exit records `pane_dead_status` where available and emits `session.exited`.
+停止 Session 仅终止其指定名称的 tmux Session、关闭其终端读取器，并保留现有的已停止状态和命令幂等性行为。窗格自然退出时，会在可用的情况下记录 `pane_dead_status`，并发出 `session.exited`。
 
-Restart is distinct from Reconnect: it is available only for stopped, exited, or failed Sessions. Control Plane closes old Browser attachments, and the Browser opens a fresh Terminal connection after restart. Claude keeps the Session's stable UUID: an existing conversation starts with `--resume <uuid>`, while an empty conversation starts with `--session-id <uuid>`. A history-inspection failure starts no replacement process. The new Agent stream starts at sequence 1; `reset=true` clears xterm before replay. Deleting a Session closes its Browser attachments with a non-retryable error and rejects late output after the Control Plane record is removed. Optional Claude history deletion does not alter Terminal sequence or replay rules.
+重启不同于重连：它仅适用于处于 `stopped`（已停止）、`exited`（已退出）或 `failed`（失败）状态的 Session。Control Plane 关闭旧的 Browser 挂接，Browser 在重启后打开新的 Terminal 连接。Claude 保留 Session 的稳定 UUID：已有对话使用 `--resume <uuid>` 启动，而空对话使用 `--session-id <uuid>` 启动。历史检查失败时不会启动替代进程。新的 Agent 流从序号 1 开始；`reset=true` 会在重放前清除 xterm。删除 Session 会以不可重试的错误关闭其 Browser 挂接，并在 Control Plane 记录删除后拒绝迟到的输出。可选的 Claude 历史删除不会改变 Terminal 序号或重放规则。
 
-## Verification
+## 验证
 
-The Phase 4 test layers include:
+第 4 阶段 的测试层次包括：
 
-- Binary Frame malformed-input, limit, and sequence tests in both Go modules and TypeScript.
-- Browser Gateway authentication, Host ownership, input Session validation, attach-time ordering, and duplicate suppression.
-- Runtime attach, bounded cache, replay, resize, detach, and WebSocket message tests.
-- Real Linux tmux process tests covering duplicate create, restart attach, natural exit, and isolated stop.
-- Full REST -> Agent -> tmux -> Browser WebSocket tests with deterministic terminal input/output, resize, reconnect, real Agent restart, and real Claude Code output.
-- Linux race tests for Control Plane and Runtime Agent Terminal paths.
-- Frontend codec, reconnect/reset, rendering, lint, and production-build checks.
+- 两个 Go 模块和 TypeScript 中的 Binary Frame 格式错误输入、限制和序号测试。
+- Browser Gateway 身份验证、Host 归属、输入 Session 验证、attach 时排序和重复抑制测试。
+- Runtime attach、有界缓存、重放、大小调整、detach 和 WebSocket 消息测试。
+- 真实 Linux tmux 进程测试，涵盖重复创建、重启后 attach、自然退出和隔离停止。
+- 完整的 REST -> Agent -> tmux -> Browser WebSocket 测试，涵盖确定性的终端输入/输出、大小调整、重连、真实 Agent 重启和真实 Claude Code 输出。
+- 针对 Control Plane 和 Runtime Agent Terminal 路径的 Linux 竞态测试。
+- 前端编解码器、重连/重置、渲染、lint 和生产构建检查。
 
-Workspace allow-list enforcement, full user identity, TLS deployment, and structured Chat are outside Phase 4.
+Workspace 允许列表强制执行、完整用户身份、TLS 部署和结构化 Chat 不在 第 4 阶段 范围内。
